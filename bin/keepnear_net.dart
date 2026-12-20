@@ -6,11 +6,12 @@ import 'dart:io';
 import 'package:keepnear_net/deno.dart';
 import 'package:keepnear_net/fetch.dart';
 import 'package:keepnear_net/net_log.dart';
+import 'package:keepnear_net/self_update.dart';
 import 'package:keepnear_net/ytdlp.dart';
 
 /// Keepnear's network helper. Keepnear starts it and talks to it one JSON
 /// object per line on stdin / stdout (see README.md). Ends when stdin ends.
-const String version = '1.0.1';
+const String version = '1.0.2';
 
 Future<void> main(List<String> argv) async {
   final home = File(Platform.resolvedExecutable).parent;
@@ -18,6 +19,7 @@ Future<void> main(List<String> argv) async {
   final yt = YtDlp(home, log);
   final deno = Deno(home, log);
   final fetcher = Fetcher(yt, log);
+  final self = SelfUpdate(home, log, version);
 
   // Keepnear reads UTF-8 (names in any language).
   stdout.encoding = utf8;
@@ -37,6 +39,27 @@ Future<void> main(List<String> argv) async {
       if (Deno.neededFor(url)) await deno.ensure(progress: (p) => progress(p, 'deno'));
     }
 
+    /// [work], and when it fails: newer yt-dlp / Deno looked for at once
+    /// (a site changed since the last look); one more try with them. Still
+    /// failing with the newest: said so ('latest').
+    Future<T> retrying<T>(String url, Future<T> Function() work) async {
+      try {
+        return await work();
+      } on CancelledByUser {
+        rethrow;
+      } catch (e) {
+        final had = (await yt.version(), await deno.version());
+        try {
+          await yt.ensure(force: true, progress: (p) => progress(p, 'yt-dlp'));
+          if (Deno.neededFor(url)) await deno.ensure(force: true, progress: (p) => progress(p, 'deno'));
+        } catch (_) {}
+        final now = (await yt.version(), await deno.version());
+        if (now == had) throw _Latest(e);
+        log.add('retry', siteOf(url), 'yt-dlp ${now.$1} · deno ${now.$2}');
+        return await work();
+      }
+    }
+
     try {
       switch (rq['op']) {
         case 'hello':
@@ -45,16 +68,44 @@ Future<void> main(List<String> argv) async {
           final v = await yt.ensure(progress: (p) => progress(p, 'yt-dlp'));
           send({'id': id, 'ok': true, 'ytdlp': v});
         case 'update':
-          final v = await yt.ensure(force: true, progress: (p) => progress(p, 'yt-dlp'));
-          final d = deno.exe.existsSync() ? await deno.ensure(force: true, progress: (p) => progress(p, 'deno')) : null;
-          send({'id': id, 'ok': true, 'ytdlp': v, 'deno': d});
+          // All three; [force]: now, else only what was not looked at today.
+          // One failing (no network…) does not stop the others.
+          final force = rq['force'] == true;
+          String? v, d, err;
+          (String, String)? mine;
+          try {
+            v = await yt.ensure(force: force, progress: (p) => progress(p, 'yt-dlp'));
+          } catch (e) {
+            err = '$e';
+          }
+          try {
+            // Deno only where YouTube was used (it is 40 MB).
+            if (deno.exe.existsSync()) d = await deno.ensure(force: force, progress: (p) => progress(p, 'deno'));
+          } catch (e) {
+            err ??= '$e';
+          }
+          try {
+            mine = await self.check();
+          } catch (e) {
+            err ??= '$e';
+          }
+          send({
+            'id': id,
+            'ok': true,
+            'ytdlp': v,
+            'deno': d,
+            if (mine != null) 'self': {'version': mine.$1, 'zip': mine.$2},
+            'error': ?err,
+          });
         case 'probe':
-          await tools('${rq['url']}');
-          final p = await fetcher.probe('${rq['url']}');
+          final url = '${rq['url']}';
+          await tools(url);
+          final p = await retrying(url, () => fetcher.probe(url));
           send({'id': id, 'ok': true, ...p.toJson()});
         case 'fetch':
-          await tools('${rq['url']}');
-          final path = await fetcher.fetch(
+          final url = '${rq['url']}';
+          await tools(url);
+          final path = await retrying(url, () => fetcher.fetch(
             id,
             url: '${rq['url']}',
             what: '${rq['what'] ?? 'audio'}',
@@ -63,7 +114,7 @@ Future<void> main(List<String> argv) async {
             dir: '${rq['dir']}',
             ffmpeg: '${rq['ffmpeg']}',
             progress: progress,
-          );
+          ));
           send({'id': id, 'ok': true, 'path': path});
         case 'cancel':
           send({'id': id, 'ok': await fetcher.cancel((rq['target'] as num?)?.toInt() ?? -1)});
@@ -74,6 +125,8 @@ Future<void> main(List<String> argv) async {
       }
     } on CancelledByUser {
       send({'id': id, 'ok': false, 'cancelled': true});
+    } on _Latest catch (e) {
+      send({'id': id, 'ok': false, 'error': '${e.cause}', 'latest': true});
     } catch (e) {
       send({'id': id, 'ok': false, 'error': '$e'});
     }
@@ -93,4 +146,10 @@ Future<void> main(List<String> argv) async {
   // Keepnear went away: stop what still runs.
   await fetcher.cancelAll();
   exit(0);
+}
+
+/// Failed with the newest yt-dlp / Deno already there.
+class _Latest implements Exception {
+  _Latest(this.cause);
+  final Object cause;
 }

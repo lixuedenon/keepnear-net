@@ -9,7 +9,7 @@ import 'net_log.dart';
 
 /// yt-dlp: fetched from its own GitHub releases the first time it is
 /// needed, checked against the SHA-256 it publishes, kept next to the
-/// helper; looked for a newer one at most once a week.
+/// helper; looked for a newer one at most once a day.
 class YtDlp {
   YtDlp(this.home, this.log);
 
@@ -63,14 +63,24 @@ class YtDlp {
       _stamp();
       return have!;
     }
-    await _download(latest, progress);
+    try {
+      await _download(latest, progress);
+    } catch (e) {
+      // Not all there yet (a release still uploading), no network, a file
+      // in use…: the one there stays; tried again next time.
+      if (have != null) {
+        log.add('skip', 'github.com', '$e');
+        return have;
+      }
+      rethrow;
+    }
     _stamp();
     return await version() ?? latest;
   }
 
   bool _fresh() {
     try {
-      return DateTime.now().difference(_checked.lastModifiedSync()).inDays < 7;
+      return DateTime.now().difference(_checked.lastModifiedSync()).inHours < 24;
     } catch (_) {
       return false;
     }

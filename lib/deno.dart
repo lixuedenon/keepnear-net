@@ -11,7 +11,7 @@ import 'ytdlp.dart';
 /// 2025.11.12). Fetched only when a YouTube address is used, from Deno's
 /// own GitHub releases, checked against the SHA-256 it publishes, put next
 /// to yt-dlp.exe (where yt-dlp looks for it); a newer one looked for at
-/// most once a week. MIT licence.
+/// most once a day. MIT licence.
 class Deno {
   Deno(this.home, this.log);
 
@@ -67,14 +67,24 @@ class Deno {
       _stamp();
       return have;
     }
-    await _download(latest, progress);
+    try {
+      await _download(latest, progress);
+    } catch (e) {
+      // Not all there yet (a release still uploading), no network, a file
+      // in use…: the one there stays; tried again next time.
+      if (have != null) {
+        log.add('skip', 'github.com', '$e');
+        return have;
+      }
+      rethrow;
+    }
     _stamp();
     return await version() ?? latest;
   }
 
   bool _fresh() {
     try {
-      return DateTime.now().difference(_checked.lastModifiedSync()).inDays < 7;
+      return DateTime.now().difference(_checked.lastModifiedSync()).inHours < 24;
     } catch (_) {
       return false;
     }

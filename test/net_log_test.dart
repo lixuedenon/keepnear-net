@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:keepnear_net/deno.dart';
 import 'package:keepnear_net/net_log.dart';
+import 'package:keepnear_net/self_update.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -11,6 +12,13 @@ void main() {
     expect(Deno.neededFor('https://youtu.be/x'), isTrue);
     expect(Deno.neededFor('https://music.youtube.com/x'), isTrue);
     expect(Deno.neededFor('https://vimeo.com/1'), isFalse);
+  });
+
+  test('versions only go up', () {
+    expect(SelfUpdate.newer('1.0.10', '1.0.9'), isTrue);
+    expect(SelfUpdate.newer('1.0.2', '1.0.2'), isFalse);
+    expect(SelfUpdate.newer('1.0.1', '1.0.2'), isFalse);
+    expect(SelfUpdate.newer('2.0.0', '1.9.9'), isTrue);
   });
 
   test('site names drop www.', () {

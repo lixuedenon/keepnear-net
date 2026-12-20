@@ -13,10 +13,14 @@ What it does (1.0):
   Keepnear's own ffmpeg;
 - gets [yt-dlp](https://github.com/yt-dlp/yt-dlp) the first time it is
   needed (checked against yt-dlp's published SHA-256) and keeps it up to
-  date (at most once a week);
+  date (at most once a day, and at once when a download fails);
 - gets [Deno](https://github.com/denoland/deno) (MIT) the same way, only
   when a YouTube address is used: yt-dlp needs a JavaScript runtime for
   YouTube since 2025.11.12;
+- keeps itself up to date: looks for its own new versions here, fetches
+  the ZIP and checks it against the published SHA-256; Keepnear installs it
+  when nothing is running and goes back to the old one if the new one does
+  not start;
 - keeps a list of every time it went online (`net-log.jsonl`), shown in
   Keepnear's settings.
 
