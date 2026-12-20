@@ -34,6 +34,24 @@ class Outside {
   final Map<String, DateTime> _said = {};
   int _open = 0;
 
+  /// Addresses Keepnear's devices came from (they pass the brake).
+  final Map<String, DateTime> _good = {};
+
+  /// The brake (Keepnear saw many failed tries from many addresses): until
+  /// then, known addresses pass and new ones only a few a minute.
+  DateTime? _brakeUntil;
+  final List<DateTime> _newDuringBrake = [];
+
+  void good(String address) {
+    _good[address] = DateTime.now();
+    if (_good.length > 500) _good.remove(_good.keys.first);
+  }
+
+  void brake(Duration d) {
+    _brakeUntil = DateTime.now().add(d);
+    log.add('brake', '-', '${d.inMinutes} min');
+  }
+
   bool get listening => _server != null;
 
   /// Listens on [extPort] (all addresses) and passes to 127.0.0.1:[toPort];
@@ -115,6 +133,12 @@ class Outside {
     if (list.length > 40) {
       ban(a, const Duration(minutes: 10));
       return true;
+    }
+    final b = _brakeUntil;
+    if (b != null && now.isBefore(b) && !_good.containsKey(a)) {
+      _newDuringBrake.removeWhere((t) => now.difference(t) > const Duration(minutes: 1));
+      if (_newDuringBrake.length >= 3) return true;
+      _newDuringBrake.add(now);
     }
     return _open >= 64;
   }

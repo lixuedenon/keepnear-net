@@ -12,7 +12,7 @@ import 'package:keepnear_net/ytdlp.dart';
 
 /// Keepnear's network helper. Keepnear starts it and talks to it one JSON
 /// object per line on stdin / stdout (see README.md). Ends when stdin ends.
-const String version = '1.1.0';
+const String version = '1.2.0';
 
 Future<void> main(List<String> argv) async {
   final home = File(Platform.resolvedExecutable).parent;
@@ -128,6 +128,12 @@ Future<void> main(List<String> argv) async {
           send({'id': id, 'ok': true, ...outside.status()});
         case 'outside_stop':
           await outside.stop();
+          send({'id': id, 'ok': true});
+        case 'good':
+          outside.good('${rq['address']}');
+          send({'id': id, 'ok': true});
+        case 'brake':
+          outside.brake(Duration(minutes: (rq['minutes'] as num?)?.toInt() ?? 30));
           send({'id': id, 'ok': true});
         case 'ban':
           outside.ban('${rq['address']}', Duration(minutes: (rq['minutes'] as num?)?.toInt() ?? 60));
