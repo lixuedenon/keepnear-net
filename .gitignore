@@ -1,0 +1,4 @@
+# .gitignore
+.dart_tool/
+out/
+pubspec.lock

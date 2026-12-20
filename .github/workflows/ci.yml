@@ -1,0 +1,75 @@
+# .github/workflows/ci.yml
+# Every push: analyze + test + build. A commit whose message has
+# "release: vX.Y.Z": publish Keepnear-Net.zip (+ its SHA-256) as a Release.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - run: dart pub get
+      - run: dart analyze --fatal-warnings
+      - run: dart test
+      - id: tag
+        name: Release asked for in the commit message?
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          t=$(printf '%s' "$MSG" | grep -oE 'release: v[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's/release: //')
+          echo "tag=$t" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - name: Build keepnear-net.exe
+        shell: pwsh
+        run: |
+          dart pub get
+          New-Item -ItemType Directory -Force out | Out-Null
+          dart compile exe bin/keepnear_net.dart -o out/keepnear-net.exe
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::did not compile"; exit 1 }
+          Copy-Item README.md out/
+          $v = & out/keepnear-net.exe --version
+          Write-Output "::notice::keepnear-net $v $([math]::Round((Get-Item out/keepnear-net.exe).Length / 1MB, 1)) MB"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Keepnear-Net
+          path: out
+
+  release:
+    needs: [check, build]
+    if: needs.check.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Keepnear-Net
+          path: out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          (cd out && zip -qr ../Keepnear-Net.zip .)
+          sha256sum Keepnear-Net.zip > Keepnear-Net.zip.sha256
+          printf '%s\n\n%s\n%s\n\n%s\n' \
+            'Keepnear 联网助手 / Keepnear network helper.' \
+            '下载 Keepnear-Net.zip，在 Keepnear → 设置 → 联网功能 →「已下载，选择文件安装」里选它。' \
+            'Download Keepnear-Net.zip, then in Keepnear → Settings → Online features → "Install from a downloaded file".' \
+            '免责声明见 README / Disclaimer: see README.' > notes.md
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Keepnear-Net $TAG" \
+            --notes-file notes.md --latest Keepnear-Net.zip Keepnear-Net.zip.sha256
