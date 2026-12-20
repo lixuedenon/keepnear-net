@@ -1,4 +1,4 @@
-// apps/net/lib/fetch.dart
+// lib/fetch.dart
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';

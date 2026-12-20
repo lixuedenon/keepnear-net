@@ -1,4 +1,4 @@
-// apps/net/lib/ytdlp.dart
+// lib/ytdlp.dart
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -123,6 +123,9 @@ class YtDlp {
   }
 
   /// GET [url] (redirects followed); also written to [to] when given.
+  static Future<List<int>> get(String url, {File? to, void Function(double pct)? progress}) =>
+      _get(url, to: to, progress: progress);
+
   static Future<List<int>> _get(String url, {File? to, void Function(double pct)? progress}) async {
     final c = HttpClient()..userAgent = 'keepnear-net';
     try {

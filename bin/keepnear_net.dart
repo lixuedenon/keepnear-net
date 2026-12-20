@@ -1,8 +1,9 @@
-// apps/net/bin/keepnear_net.dart
+// bin/keepnear_net.dart
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:keepnear_net/deno.dart';
 import 'package:keepnear_net/fetch.dart';
 import 'package:keepnear_net/net_log.dart';
 import 'package:keepnear_net/ytdlp.dart';
@@ -15,6 +16,7 @@ Future<void> main(List<String> argv) async {
   final home = File(Platform.resolvedExecutable).parent;
   final log = NetLog(home);
   final yt = YtDlp(home, log);
+  final deno = Deno(home, log);
   final fetcher = Fetcher(yt, log);
 
   void send(Map<String, Object?> m) => stdout.writeln(jsonEncode(m));
@@ -27,22 +29,29 @@ Future<void> main(List<String> argv) async {
   Future<void> handle(Map<String, Object?> rq) async {
     final id = (rq['id'] as num?)?.toInt() ?? 0;
     void progress(double pct, String text) => send({'id': id, 'ev': 'progress', 'pct': pct, 'text': text});
+    // yt-dlp, and Deno for YouTube: there and fresh.
+    Future<void> tools(String url) async {
+      await yt.ensure(progress: (p) => progress(p, 'yt-dlp'));
+      if (Deno.neededFor(url)) await deno.ensure(progress: (p) => progress(p, 'deno'));
+    }
+
     try {
       switch (rq['op']) {
         case 'hello':
-          send({'id': id, 'ok': true, 'version': version, 'ytdlp': await yt.version()});
+          send({'id': id, 'ok': true, 'version': version, 'ytdlp': await yt.version(), 'deno': await deno.version()});
         case 'ensure':
           final v = await yt.ensure(progress: (p) => progress(p, 'yt-dlp'));
           send({'id': id, 'ok': true, 'ytdlp': v});
         case 'update':
           final v = await yt.ensure(force: true, progress: (p) => progress(p, 'yt-dlp'));
-          send({'id': id, 'ok': true, 'ytdlp': v});
+          final d = deno.exe.existsSync() ? await deno.ensure(force: true, progress: (p) => progress(p, 'deno')) : null;
+          send({'id': id, 'ok': true, 'ytdlp': v, 'deno': d});
         case 'probe':
-          await yt.ensure(progress: (p) => progress(p, 'yt-dlp'));
+          await tools('${rq['url']}');
           final p = await fetcher.probe('${rq['url']}');
           send({'id': id, 'ok': true, ...p.toJson()});
         case 'fetch':
-          await yt.ensure(progress: (p) => progress(p, 'yt-dlp'));
+          await tools('${rq['url']}');
           final path = await fetcher.fetch(
             id,
             url: '${rq['url']}',

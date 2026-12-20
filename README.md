@@ -1,4 +1,4 @@
-<!-- apps/net/README.md -->
+<!-- README.md -->
 # Keepnear 联网助手 / Keepnear network helper
 
 Keepnear itself never goes on the internet. Everything that needs the
@@ -14,6 +14,9 @@ What it does (1.0):
 - gets [yt-dlp](https://github.com/yt-dlp/yt-dlp) the first time it is
   needed (checked against yt-dlp's published SHA-256) and keeps it up to
   date (at most once a week);
+- gets [Deno](https://github.com/denoland/deno) (MIT) the same way, only
+  when a YouTube address is used: yt-dlp needs a JavaScript runtime for
+  YouTube since 2025.11.12;
 - keeps a list of every time it went online (`net-log.jsonl`), shown in
   Keepnear's settings.
 

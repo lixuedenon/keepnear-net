@@ -1,4 +1,4 @@
-// apps/net/lib/net_log.dart
+// lib/net_log.dart
 import 'dart:convert';
 import 'dart:io';
 
