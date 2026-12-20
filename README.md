@@ -1,0 +1,42 @@
+<!-- apps/net/README.md -->
+# Keepnear 联网助手 / Keepnear network helper
+
+Keepnear itself never goes on the internet. Everything that needs the
+internet is done by this small, separate, open-source program — and only
+when the user has installed it and asks for it.
+
+What it does (1.0):
+
+- reads a web address (YouTube and the other sites yt-dlp knows) — title,
+  length, picture;
+- downloads its video (MP4) or only its sound (as it is, MP3 or M4A), with
+  Keepnear's own ffmpeg;
+- gets [yt-dlp](https://github.com/yt-dlp/yt-dlp) the first time it is
+  needed (checked against yt-dlp's published SHA-256) and keeps it up to
+  date (at most once a week);
+- keeps a list of every time it went online (`net-log.jsonl`), shown in
+  Keepnear's settings.
+
+It never uploads anything from your computer.
+
+## Talking to it
+
+Keepnear starts `keepnear-net.exe` and writes one JSON object per line to it;
+it answers one JSON object per line: `{"id":1,"op":"hello"}` →
+`{"id":1,"ok":true,"version":"1.0.0","ytdlp":"2026.12.10"}`. Operations:
+`hello`, `ensure`, `update`, `probe`, `fetch`, `cancel`, `log`. While a
+`fetch` runs it sends `{"id":…,"ev":"progress","pct":42.5,"bytes":…}`.
+
+## Disclaimer / 免责声明
+
+This software is provided "as is", without warranty of any kind. You are
+responsible for how you use it: only download content you have the right to
+download, and follow the laws of your country and the terms of the sites you
+use. The authors are not responsible for any misuse.
+
+本软件按「原样」提供，不提供任何保证。使用者自行负责：只下载你有权下载的内容，
+遵守你所在地的法律和所用网站的条款。作者不对任何不当使用负责。
+
+## Licence
+
+The Unlicense / public domain, like yt-dlp. (Keepnear itself is separate.)
