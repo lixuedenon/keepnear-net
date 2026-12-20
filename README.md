@@ -21,6 +21,12 @@ What it does (1.0):
   the ZIP and checks it against the published SHA-256; Keepnear installs it
   when nothing is running and goes back to the old one if the new one does
   not start;
+- lets paired phones reach Keepnear from away from home (Keepnear 1.1+,
+  off unless turned on in Keepnear): listens on the router's port, asks the
+  router for it (UPnP, where allowed), finds the home's public address
+  (STUN), and hands each connection to Keepnear on this PC only — it is
+  Keepnear's own encryption end to end, this cannot read it; addresses that
+  knock too often or try wrongly are stopped for a while;
 - keeps a list of every time it went online (`net-log.jsonl`), shown in
   Keepnear's settings.
 
@@ -31,7 +37,7 @@ It never uploads anything from your computer.
 Keepnear starts `keepnear-net.exe` and writes one JSON object per line to it;
 it answers one JSON object per line: `{"id":1,"op":"hello"}` →
 `{"id":1,"ok":true,"version":"1.0.0","ytdlp":"2026.12.10"}`. Operations:
-`hello`, `ensure`, `update`, `probe`, `fetch`, `cancel`, `log`. While a
+`hello`, `ensure`, `update`, `probe`, `fetch`, `cancel`, `log`, `outside_start`, `outside_status`, `outside_stop`, `ban`. While a
 `fetch` runs it sends `{"id":…,"ev":"progress","pct":42.5,"bytes":…}`.
 
 ## Disclaimer / 免责声明

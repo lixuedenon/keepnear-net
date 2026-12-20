@@ -6,12 +6,13 @@ import 'dart:io';
 import 'package:keepnear_net/deno.dart';
 import 'package:keepnear_net/fetch.dart';
 import 'package:keepnear_net/net_log.dart';
+import 'package:keepnear_net/outside.dart';
 import 'package:keepnear_net/self_update.dart';
 import 'package:keepnear_net/ytdlp.dart';
 
 /// Keepnear's network helper. Keepnear starts it and talks to it one JSON
 /// object per line on stdin / stdout (see README.md). Ends when stdin ends.
-const String version = '1.0.2';
+const String version = '1.1.0';
 
 Future<void> main(List<String> argv) async {
   final home = File(Platform.resolvedExecutable).parent;
@@ -20,6 +21,7 @@ Future<void> main(List<String> argv) async {
   final deno = Deno(home, log);
   final fetcher = Fetcher(yt, log);
   final self = SelfUpdate(home, log, version);
+  final outside = Outside(log);
 
   // Keepnear reads UTF-8 (names in any language).
   stdout.encoding = utf8;
@@ -116,6 +118,20 @@ Future<void> main(List<String> argv) async {
             progress: progress,
           ));
           send({'id': id, 'ok': true, 'path': path});
+        case 'outside_start':
+          // Keepnear 1.1+: paired phones away from home.
+          final st = await outside.start((rq['ext'] as num).toInt(), (rq['to'] as num).toInt());
+          send({'id': id, 'ok': true, ...st});
+        case 'outside_status':
+          // The public address again (it may have changed).
+          if (rq['refresh'] == true) outside.publicIp = await Outside.stunAddress() ?? outside.publicIp;
+          send({'id': id, 'ok': true, ...outside.status()});
+        case 'outside_stop':
+          await outside.stop();
+          send({'id': id, 'ok': true});
+        case 'ban':
+          outside.ban('${rq['address']}', Duration(minutes: (rq['minutes'] as num?)?.toInt() ?? 60));
+          send({'id': id, 'ok': true});
         case 'cancel':
           send({'id': id, 'ok': await fetcher.cancel((rq['target'] as num?)?.toInt() ?? -1)});
         case 'log':
@@ -145,6 +161,7 @@ Future<void> main(List<String> argv) async {
   }
   // Keepnear went away: stop what still runs.
   await fetcher.cancelAll();
+  await outside.stop();
   exit(0);
 }
 
