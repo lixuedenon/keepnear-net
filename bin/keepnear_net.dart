@@ -10,7 +10,7 @@ import 'package:keepnear_net/ytdlp.dart';
 
 /// Keepnear's network helper. Keepnear starts it and talks to it one JSON
 /// object per line on stdin / stdout (see README.md). Ends when stdin ends.
-const String version = '1.0.0';
+const String version = '1.0.1';
 
 Future<void> main(List<String> argv) async {
   final home = File(Platform.resolvedExecutable).parent;
@@ -19,6 +19,8 @@ Future<void> main(List<String> argv) async {
   final deno = Deno(home, log);
   final fetcher = Fetcher(yt, log);
 
+  // Keepnear reads UTF-8 (names in any language).
+  stdout.encoding = utf8;
   void send(Map<String, Object?> m) => stdout.writeln(jsonEncode(m));
 
   if (argv.contains('--version')) {
@@ -77,7 +79,7 @@ Future<void> main(List<String> argv) async {
     }
   }
 
-  await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+  await for (final line in stdin.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter())) {
     if (line.trim().isEmpty) continue;
     Map<String, Object?> rq;
     try {
