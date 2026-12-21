@@ -40,6 +40,13 @@ it answers one JSON object per line: `{"id":1,"op":"hello"}` →
 `hello`, `ensure`, `update`, `probe`, `fetch`, `cancel`, `log`, `outside_start`, `outside_status`, `outside_stop`, `ban`. While a
 `fetch` runs it sends `{"id":…,"ev":"progress","pct":42.5,"bytes":…}`.
 
+From outside (`outside_start`): connections on the router's port are handed to
+Keepnear on 127.0.0.1, after one line `KN <address>`. Since 1.3.0 one opened
+port serves every PC of the home: a phone that writes `KNTO <lan-ip>:<port>`
+first is passed on to that PC (private addresses of this PC's own home network
+only), whose helper is told `KNVIA <address>`. The connection stays Keepnear's
+own end-to-end TLS; this program never reads it.
+
 ## Disclaimer / 免责声明
 
 This software is provided "as is", without warranty of any kind. You are

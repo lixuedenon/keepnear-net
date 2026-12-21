@@ -90,13 +90,13 @@ class Outside {
   }
 
   Map<String, Object?> status({String? listenError}) => {
-        'listening': listening,
-        'port': ext,
-        'public': publicIp,
-        'lan': lanIp,
-        'upnp': upnp,
-        'listenError': ?listenError,
-      };
+    'listening': listening,
+    'port': ext,
+    'public': publicIp,
+    'lan': lanIp,
+    'upnp': upnp,
+    'listenError': ?listenError,
+  };
 
   Future<void> stop() async {
     _renew?.cancel();
@@ -144,34 +144,156 @@ class Outside {
   }
 
   void _accept(Socket s) {
-    final a = s.remoteAddress.address;
-    if (_refused(a)) {
+    final from = s.remoteAddress.address;
+    // The first bytes say what this is (1.3.0): TLS right away (0x16) — a
+    // phone for this PC; "KNTO lan-ip:port" + newline — a phone for another
+    // PC of this home, passed on inside the home (one router port for all);
+    // "KNVIA address" + newline from another PC of this home — such a
+    // phone, with its real address.
+    final head = <int>[];
+    var decided = false;
+    late final StreamSubscription<Uint8List> sub;
+    final timer = Timer(const Duration(seconds: 10), () {
+      if (decided) return;
+      decided = true;
+      unawaited(sub.cancel());
+      s.destroy();
+    });
+    sub = s.listen(
+      (data) {
+        if (decided) return;
+        head.addAll(data);
+        if (head.isEmpty) return;
+        if (head.first == 0x16) {
+          decided = true;
+          timer.cancel();
+          sub.pause();
+          return _pass(s, sub, from, Uint8List.fromList(head), null);
+        }
+        final nl = head.indexOf(10);
+        if (nl < 0) {
+          if (head.length > 120) {
+            decided = true;
+            timer.cancel();
+            unawaited(sub.cancel());
+            s.destroy();
+          }
+          return;
+        }
+        decided = true;
+        timer.cancel();
+        sub.pause();
+        final line = ascii.decode(head.sublist(0, nl), allowInvalid: true).trim();
+        final rest = Uint8List.fromList(head.sublist(nl + 1));
+        if (line.startsWith('KNTO ')) {
+          final to = _homeTarget(line.substring(5).trim());
+          if (to == null) {
+            log.add('in', from, 'refused: not a PC of this home');
+            unawaited(sub.cancel());
+            s.destroy();
+            return;
+          }
+          return _pass(s, sub, from, rest, to);
+        }
+        if (line.startsWith('KNVIA ') && _isLan(from)) {
+          final real = line.substring(6).trim();
+          if (InternetAddress.tryParse(real) == null) {
+            unawaited(sub.cancel());
+            s.destroy();
+            return;
+          }
+          return _pass(s, sub, real, rest, null);
+        }
+        unawaited(sub.cancel());
+        s.destroy();
+      },
+      onError: (Object _) => s.destroy(),
+      onDone: () {
+        if (!decided) s.destroy();
+      },
+    );
+  }
+
+  /// Passes [s] on: to Keepnear on this PC ([to] null, `KN who` first) or
+  /// to another PC of this home ([to], `KNVIA who` first). [first]: bytes
+  /// already read. Limits and bans go by [who] (the phone's real address).
+  void _pass(Socket s, StreamSubscription<Uint8List> sub, String who, Uint8List first, (String, int)? to) {
+    if (_refused(who)) {
+      unawaited(sub.cancel());
       s.destroy();
       return;
     }
-    final said = _said[a];
+    final said = _said[who];
     if (said == null || DateTime.now().difference(said) > const Duration(minutes: 10)) {
-      _said[a] = DateTime.now();
-      log.add('in', a, 'connected');
+      _said[who] = DateTime.now();
+      log.add('in', who, to == null ? 'connected' : 'for ${to.$1}');
     }
     _open++;
     unawaited(() async {
       Socket? k;
       try {
-        k = await Socket.connect(InternetAddress.loopbackIPv4, _to!, timeout: const Duration(seconds: 5));
-        k.add(ascii.encode('KN $a\n'));
+        k = to == null
+            ? await Socket.connect(InternetAddress.loopbackIPv4, _to!, timeout: const Duration(seconds: 5))
+            : await Socket.connect(to.$1, to.$2, timeout: const Duration(seconds: 5));
+        // Written to below piece by piece: a failed write (the other side
+        // already gone) must not end this program.
+        unawaited(k.done.catchError((Object _) {}));
+        k.add(ascii.encode(to == null ? 'KN $who\n' : 'KNVIA $who\n'));
+        if (first.isNotEmpty) k.add(first);
         final keep = k;
+        // The phone's side, read on from where the first line ended; paused
+        // while the other side is slow to take it.
+        final up = StreamController<Uint8List>(onPause: sub.pause, onResume: sub.resume);
+        sub
+          ..onData(up.add)
+          ..onDone(() => unawaited(up.close()))
+          ..onError((Object _) => unawaited(up.close()))
+          ..resume();
         await Future.wait([
-          s.cast<List<int>>().pipe(keep).catchError((Object _) {}),
+          keep.addStream(up.stream).then((_) => keep.close()).catchError((Object _) {}),
           keep.cast<List<int>>().pipe(s).catchError((Object _) {}),
         ]);
       } catch (_) {
       } finally {
         k?.destroy();
         s.destroy();
+        unawaited(sub.cancel());
         _open--;
       }
     }());
+  }
+
+  /// "ip:port" of another PC of this home: a private address in this PC's
+  /// own home network (same first three numbers), never this PC or the
+  /// internet — so this can't be used to reach anywhere else.
+  (String, int)? _homeTarget(String spec) {
+    final t = homeForTest;
+    if (t != null) return t(spec);
+    final i = spec.lastIndexOf(':');
+    if (i <= 0) return null;
+    final ip = InternetAddress.tryParse(spec.substring(0, i));
+    final port = int.tryParse(spec.substring(i + 1));
+    if (ip == null || ip.type != InternetAddressType.IPv4 || port == null || port < 1024 || port > 65535) return null;
+    if (!_isLan(ip.address)) return null;
+    final lan = lanIp;
+    if (lan == null || ip.address == lan) return null;
+    final a = lan.split('.'), b = ip.address.split('.');
+    if (a.length != 4 || a[0] != b[0] || a[1] != b[1] || a[2] != b[2]) return null;
+    return (ip.address, port);
+  }
+
+  /// Tests only: which "ip:port" counts as another PC of this home.
+  (String, int)? Function(String spec)? homeForTest;
+
+  /// Tests only: KNVIA also from loopback.
+  bool viaFromLoopbackForTest = false;
+
+  bool _isLan(String ip) {
+    if (viaFromLoopbackForTest && ip == '127.0.0.1') return true;
+    final a = InternetAddress.tryParse(ip);
+    if (a == null || a.type != InternetAddressType.IPv4) return false;
+    final b = a.rawAddress;
+    return b[0] == 10 || (b[0] == 192 && b[1] == 168) || (b[0] == 172 && b[1] >= 16 && b[1] <= 31);
   }
 
   static bool _public(String? ip) {
@@ -236,7 +358,9 @@ class Outside {
       if (v + len > m.length) break;
       if ((type == 0x0020 || type == 0x0001) && len >= 8 && m[v + 1] == 1) {
         final x = type == 0x0020;
-        final ip = [for (var k = 0; k < 4; k++) m[v + 4 + k] ^ (x ? const [0x21, 0x12, 0xA4, 0x42][k] : 0)];
+        final ip = [
+          for (var k = 0; k < 4; k++) m[v + 4 + k] ^ (x ? const [0x21, 0x12, 0xA4, 0x42][k] : 0),
+        ];
         return ip.join('.');
       }
       i = v + len + ((4 - len % 4) % 4);
@@ -258,8 +382,10 @@ class _Upnp {
     final u = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
     final found = Completer<(String, String)?>();
     try {
-      final msg = ascii.encode('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\n'
-          'ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n');
+      final msg = ascii.encode(
+        'M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\n'
+        'ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n',
+      );
       u.listen((e) {
         if (e != RawSocketEvent.read) return;
         final d = u.receive();
@@ -307,9 +433,12 @@ class _Upnp {
     return null;
   }
 
-  Future<void> add(int port, String to) => _soap('AddPortMapping', '<NewRemoteHost></NewRemoteHost><NewExternalPort>$port</NewExternalPort>'
-      '<NewProtocol>TCP</NewProtocol><NewInternalPort>$port</NewInternalPort><NewInternalClient>$to</NewInternalClient>'
-      '<NewEnabled>1</NewEnabled><NewPortMappingDescription>Keepnear</NewPortMappingDescription><NewLeaseDuration>3600</NewLeaseDuration>');
+  Future<void> add(int port, String to) => _soap(
+    'AddPortMapping',
+    '<NewRemoteHost></NewRemoteHost><NewExternalPort>$port</NewExternalPort>'
+        '<NewProtocol>TCP</NewProtocol><NewInternalPort>$port</NewInternalPort><NewInternalClient>$to</NewInternalClient>'
+        '<NewEnabled>1</NewEnabled><NewPortMappingDescription>Keepnear</NewPortMappingDescription><NewLeaseDuration>3600</NewLeaseDuration>',
+  );
 
   Future<void> remove(int port) =>
       _soap('DeletePortMapping', '<NewRemoteHost></NewRemoteHost><NewExternalPort>$port</NewExternalPort><NewProtocol>TCP</NewProtocol>');
@@ -320,12 +449,12 @@ class _Upnp {
   }
 
   Future<String> _soap(String action, String args) => _http(
-        'POST',
-        control,
-        '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
-            's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:$action xmlns:u="$service">$args</u:$action></s:Body></s:Envelope>',
-        '"$service#$action"',
-      );
+    'POST',
+    control,
+    '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+        's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:$action xmlns:u="$service">$args</u:$action></s:Body></s:Envelope>',
+    '"$service#$action"',
+  );
 
   static Future<String> _http(String method, Uri uri, String? body, String? soapAction) async {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 4);
