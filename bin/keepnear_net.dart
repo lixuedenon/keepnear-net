@@ -6,13 +6,14 @@ import 'dart:io';
 import 'package:keepnear_net/deno.dart';
 import 'package:keepnear_net/fetch.dart';
 import 'package:keepnear_net/net_log.dart';
+import 'package:keepnear_net/dial.dart';
 import 'package:keepnear_net/outside.dart';
 import 'package:keepnear_net/self_update.dart';
 import 'package:keepnear_net/ytdlp.dart';
 
 /// Keepnear's network helper. Keepnear starts it and talks to it one JSON
 /// object per line on stdin / stdout (see README.md). Ends when stdin ends.
-const String version = '1.3.0';
+const String version = '1.4.0';
 
 Future<void> main(List<String> argv) async {
   final home = File(Platform.resolvedExecutable).parent;
@@ -22,6 +23,7 @@ Future<void> main(List<String> argv) async {
   final fetcher = Fetcher(yt, log);
   final self = SelfUpdate(home, log, version);
   final outside = Outside(log);
+  final dialer = Dialer(log);
 
   // Keepnear reads UTF-8 (names in any language).
   stdout.encoding = utf8;
@@ -126,6 +128,9 @@ Future<void> main(List<String> argv) async {
           // The public address again (it may have changed).
           if (rq['refresh'] == true) outside.publicIp = await Outside.stunAddress() ?? outside.publicIp;
           send({'id': id, 'ok': true, ...outside.status()});
+        case 'dial_start':
+          // Keepnear 1.4+: connections out to PCs paired from afar.
+          send({'id': id, 'ok': true, ...await dialer.start()});
         case 'outside_stop':
           await outside.stop();
           send({'id': id, 'ok': true});
@@ -168,6 +173,7 @@ Future<void> main(List<String> argv) async {
   // Keepnear went away: stop what still runs.
   await fetcher.cancelAll();
   await outside.stop();
+  await dialer.stop();
   exit(0);
 }
 

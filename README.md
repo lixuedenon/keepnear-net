@@ -47,6 +47,12 @@ first is passed on to that PC (private addresses of this PC's own home network
 only), whose helper is told `KNVIA <address>`. The connection stays Keepnear's
 own end-to-end TLS; this program never reads it.
 
+Out to another home (`dial_start`, 1.4.0): Keepnear never goes online itself,
+so to reach a PC paired from afar it connects to this program on 127.0.0.1
+and writes `KNOUT <key> <host>:<port>` (the key is given to Keepnear only);
+this program dials there and passes the bytes both ways — again Keepnear's own
+TLS, end to end. Each place dialled is written to the network log.
+
 ## Disclaimer / 免责声明
 
 This software is provided "as is", without warranty of any kind. You are
