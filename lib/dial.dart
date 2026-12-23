@@ -6,6 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'net_log.dart';
+import 'p2p.dart';
 
 /// Connections out to another home (1.4.0): Keepnear itself never goes
 /// online, so when it talks to a PC paired from afar, it connects to this
@@ -18,9 +19,12 @@ import 'net_log.dart';
 /// run, given to Keepnear only) keeps other programs on this PC from using
 /// it to go online.
 class Dialer {
-  Dialer(this.log);
+  Dialer(this.log, [this.p2p]);
 
   final NetLog log;
+
+  /// For "KNOUT <key> p2p:<peer>" (1.5.0): a PC reached directly.
+  final P2p? p2p;
   ServerSocket? _server;
   late final String key = base64Url.encode(List<int>.generate(18, (_) => Random.secure().nextInt(256))).replaceAll('=', '');
   final Map<String, DateTime> _said = {};
@@ -59,7 +63,7 @@ class Dialer {
       head.addAll(data);
       final nl = head.indexOf(10);
       if (nl < 0) {
-        if (head.length > 200) {
+        if (head.length > 400) {
           decided = true;
           timer.cancel();
           unawaited(sub.cancel());
@@ -72,6 +76,10 @@ class Dialer {
       sub.pause();
       final parts = ascii.decode(head.sublist(0, nl), allowInvalid: true).trim().split(' ');
       final rest = Uint8List.fromList(head.sublist(nl + 1));
+      if (parts.length == 3 && parts[0] == 'KNOUT' && parts[1] == key && parts[2].startsWith('p2p:') && p2p != null) {
+        unawaited(_pass(s, sub, ('p2p', 0), rest, open: () => p2p!.open(parts[2].substring(4))));
+        return;
+      }
       final to = parts.length == 3 && parts[0] == 'KNOUT' && parts[1] == key ? _target(parts[2], loopbackForTest) : null;
       if (to == null) {
         unawaited(sub.cancel());
@@ -97,13 +105,14 @@ class Dialer {
     return (host, port);
   }
 
-  Future<void> _pass(Socket s, StreamSubscription<Uint8List> sub, (String, int) to, Uint8List first) async {
+  Future<void> _pass(Socket s, StreamSubscription<Uint8List> sub, (String, int) to, Uint8List first, {Future<Socket> Function()? open}) async {
     Socket? k;
     try {
-      k = await Socket.connect(to.$1, to.$2, timeout: const Duration(seconds: 8));
+      k = open != null ? await open() : await Socket.connect(to.$1, to.$2, timeout: const Duration(seconds: 8));
       unawaited(k.done.catchError((Object _) {}));
       final last = _said[to.$1];
-      if (last == null || DateTime.now().difference(last) > const Duration(minutes: 10)) {
+      // (keepnear-p2p writes its own.)
+      if (open == null && (last == null || DateTime.now().difference(last) > const Duration(minutes: 10))) {
         _said[to.$1] = DateTime.now();
         log.add('out', to.$1, 'connected');
       }

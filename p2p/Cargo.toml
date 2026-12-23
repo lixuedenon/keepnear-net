@@ -1,0 +1,25 @@
+# p2p/Cargo.toml
+[package]
+name = "keepnear-p2p"
+version = "1.5.0"
+edition = "2024"
+license = "Unlicense"
+publish = false
+
+[features]
+# Only for the simulated network in tests: own servers, certificates unchecked.
+sim = ["iroh/test-utils", "dep:iroh-relay"]
+
+[dependencies]
+iroh = "=1.7.0"
+iroh-relay = { version = "=1.7.0", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "io-util", "io-std", "net"] }
+serde_json = "1"
+anyhow = "1"
+getrandom = "0.3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

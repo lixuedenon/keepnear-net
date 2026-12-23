@@ -8,12 +8,13 @@ import 'package:keepnear_net/fetch.dart';
 import 'package:keepnear_net/net_log.dart';
 import 'package:keepnear_net/dial.dart';
 import 'package:keepnear_net/outside.dart';
+import 'package:keepnear_net/p2p.dart';
 import 'package:keepnear_net/self_update.dart';
 import 'package:keepnear_net/ytdlp.dart';
 
 /// Keepnear's network helper. Keepnear starts it and talks to it one JSON
 /// object per line on stdin / stdout (see README.md). Ends when stdin ends.
-const String version = '1.4.1';
+const String version = '1.5.0';
 
 Future<void> main(List<String> argv) async {
   final home = File(Platform.resolvedExecutable).parent;
@@ -23,7 +24,8 @@ Future<void> main(List<String> argv) async {
   final fetcher = Fetcher(yt, log);
   final self = SelfUpdate(home, log, version);
   final outside = Outside(log);
-  final dialer = Dialer(log);
+  final p2p = P2p(home, log);
+  final dialer = Dialer(log, p2p);
 
   // Keepnear reads UTF-8 (names in any language).
   stdout.encoding = utf8;
@@ -137,6 +139,15 @@ Future<void> main(List<String> argv) async {
         case 'dial_start':
           // Keepnear 1.4+: connections out to PCs paired from afar.
           send({'id': id, 'ok': true, ...await dialer.start()});
+        case 'p2p_start':
+          // Keepnear 1.5+: straight to a PC in another home, no port open.
+          // [to]: Keepnear's entry, when this PC may be reached too.
+          send({'id': id, 'ok': true, ...await p2p.start((rq['to'] as num?)?.toInt())});
+        case 'p2p_connect':
+          send({'id': id, 'ok': true, ...await p2p.connect('${rq['peer']}')});
+        case 'p2p_stop':
+          await p2p.closeIn();
+          send({'id': id, 'ok': true});
         case 'outside_stop':
           await outside.stop();
           send({'id': id, 'ok': true});
@@ -147,7 +158,12 @@ Future<void> main(List<String> argv) async {
           outside.brake(Duration(minutes: (rq['minutes'] as num?)?.toInt() ?? 30));
           send({'id': id, 'ok': true});
         case 'ban':
-          outside.ban('${rq['address']}', Duration(minutes: (rq['minutes'] as num?)?.toInt() ?? 60));
+          final from = '${rq['address']}', minutes = (rq['minutes'] as num?)?.toInt() ?? 60;
+          if (from.startsWith('p2p:')) {
+            await p2p.ban(from.substring(4), minutes);
+          } else {
+            outside.ban(from, Duration(minutes: minutes));
+          }
           send({'id': id, 'ok': true});
         case 'cancel':
           send({'id': id, 'ok': await fetcher.cancel((rq['target'] as num?)?.toInt() ?? -1)});
@@ -177,6 +193,7 @@ Future<void> main(List<String> argv) async {
     unawaited(handle(rq));
   }
   // Keepnear went away: stop what still runs.
+  await p2p.stop();
   await fetcher.cancelAll();
   await outside.stop();
   await dialer.stop();

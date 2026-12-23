@@ -43,6 +43,27 @@ jobs:
           Copy-Item README.md out/
           $v = & out/keepnear-net.exe --version
           Write-Output "::notice::keepnear-net $v $([math]::Round((Get-Item out/keepnear-net.exe).Length / 1MB, 1)) MB"
+      - name: Build keepnear-p2p.exe
+        shell: pwsh
+        working-directory: p2p
+        env:
+          # No separate Visual C++ runtime needed.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::did not compile"; exit 1 }
+          Copy-Item target/release/keepnear-p2p.exe ../out/
+      - name: Licences of what it is built from
+        shell: bash
+        run: python p2p/licences.py > out/keepnear-p2p-licences.txt
+      - name: Both start, and meet Iroh's servers
+        shell: bash
+        run: |
+          (echo '{"id":1,"op":"p2p_start"}'; sleep 15) | timeout 30 ./out/keepnear-net.exe | sed -E 's/[0-9a-f]{64}/…/' | tee started.txt
+          grep -q '"online":true' started.txt
+          rm -f out/p2p.key out/net-log.jsonl
       - uses: actions/upload-artifact@v4
         with:
           name: Keepnear-Net

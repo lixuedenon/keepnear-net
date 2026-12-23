@@ -27,6 +27,12 @@ What it does (1.0):
   (STUN), and hands each connection to Keepnear on this PC only — it is
   Keepnear's own encryption end to end, this cannot read it; addresses that
   knock too often or try wrongly are stopped for a while;
+- connects two PCs in different homes directly (1.5+, Keepnear 1.1+, only
+  PCs paired in Keepnear): `keepnear-p2p.exe` (source in `p2p/`, built on
+  [Iroh](https://github.com/n0-computer/iroh), MIT / Apache-2.0). Iroh's
+  public servers introduce the two PCs (they learn each PC's address and a
+  random id); what Keepnear sends goes only over the direct connection,
+  never through them — when no direct one is possible, it says so;
 - keeps a list of every time it went online (`net-log.jsonl`), shown in
   Keepnear's settings.
 
@@ -52,6 +58,12 @@ so to reach a PC paired from afar it connects to this program on 127.0.0.1
 and writes `KNOUT <key> <host>:<port>` (the key is given to Keepnear only);
 this program dials there and passes the bytes both ways — again Keepnear's own
 TLS, end to end. Each place dialled is written to the network log.
+
+Directly to another home (`p2p_start`, `p2p_connect`, `p2p_stop`, 1.5.0):
+`p2p_start` gives this PC's lasting address (its key is in `p2p.key`) and, with
+`to`, lets others in: each connection is handed to Keepnear there after one line
+`KN p2p:<address>`. After `p2p_connect` with another PC's address,
+`KNOUT <key> p2p:<address>` opens a connection to it.
 
 ## Disclaimer / 免责声明
 
