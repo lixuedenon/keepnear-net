@@ -33,7 +33,21 @@ class Fetcher {
   static const _common = ['--no-playlist', '--no-warnings', '--ignore-config', '--no-cache-dir'];
 
   Future<Probe> probe(String url) async {
-    final p = await Process.start(yt.exe.path, [..._common, '--encoding', 'utf-8', '-J', url],
+    // yt-dlp tries some formats out into a temporary file: in a folder of
+    // its own, never the current one (1.4.1).
+    final sep = Platform.pathSeparator;
+    final work = Directory('${yt.home.path}${sep}work${sep}read-${DateTime.now().microsecondsSinceEpoch}')..createSync(recursive: true);
+    try {
+      return await _probe(url, work.path);
+    } finally {
+      try {
+        work.deleteSync(recursive: true);
+      } catch (_) {}
+    }
+  }
+
+  Future<Probe> _probe(String url, String work) async {
+    final p = await Process.start(yt.exe.path, [..._common, '--encoding', 'utf-8', '-P', work, '-J', url],
         environment: const {'PYTHONIOENCODING': 'utf-8', 'PYTHONUTF8': '1'});
     const dec = Utf8Decoder(allowMalformed: true);
     final outText = StringBuffer(), errText = StringBuffer();

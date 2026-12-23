@@ -13,7 +13,7 @@ import 'package:keepnear_net/ytdlp.dart';
 
 /// Keepnear's network helper. Keepnear starts it and talks to it one JSON
 /// object per line on stdin / stdout (see README.md). Ends when stdin ends.
-const String version = '1.4.0';
+const String version = '1.4.1';
 
 Future<void> main(List<String> argv) async {
   final home = File(Platform.resolvedExecutable).parent;
@@ -33,6 +33,12 @@ Future<void> main(List<String> argv) async {
     stdout.writeln(version);
     return;
   }
+
+  // Programs started here write to the current folder when told of no other;
+  // Keepnear's may be system32 (1.4.1).
+  try {
+    Directory.current = home;
+  } catch (_) {}
 
   Future<void> handle(Map<String, Object?> rq) async {
     final id = (rq['id'] as num?)?.toInt() ?? 0;
