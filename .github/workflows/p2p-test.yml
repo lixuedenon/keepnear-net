@@ -1,0 +1,31 @@
+# .github/workflows/p2p-test.yml
+name: p2p-test
+on:
+  push:
+    branches: [p2p-test]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      # No separate Visual C++ runtime needed.
+      RUSTFLAGS: -C target-feature=+crt-static
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release --locked
+      - name: Starts and finds the servers
+        shell: bash
+        run: |
+          (sleep 40) | timeout 45 ./target/release/keepnear-p2p-test.exe > out.txt || true
+          sed -E 's/KNTEST-.*/KNTEST-…/' out.txt
+          grep -q KNTEST- out.txt
+      - name: Pre-release
+        shell: bash
+        run: |
+          cp target/release/keepnear-p2p-test.exe Keepnear-P2P-Test.exe
+          sha256sum Keepnear-P2P-Test.exe > Keepnear-P2P-Test.exe.sha256
+          gh release delete p2p-test-1 --yes --cleanup-tag || true
+          gh release create p2p-test-1 Keepnear-P2P-Test.exe Keepnear-P2P-Test.exe.sha256 --target "$GITHUB_SHA" --prerelease --title "P2P test (trial)" --notes "A trial program: can two PCs in different homes connect directly? Not part of Keepnear."
