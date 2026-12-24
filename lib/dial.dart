@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'join.dart';
 import 'net_log.dart';
 import 'p2p.dart';
 
@@ -117,17 +118,7 @@ class Dialer {
         log.add('out', to.$1, 'connected');
       }
       if (first.isNotEmpty) k.add(first);
-      final keep = k;
-      final up = StreamController<Uint8List>(onPause: sub.pause, onResume: sub.resume);
-      sub
-        ..onData(up.add)
-        ..onDone(() => unawaited(up.close()))
-        ..onError((Object _) => unawaited(up.close()))
-        ..resume();
-      await Future.wait([
-        keep.addStream(up.stream).then((_) => keep.close()).catchError((Object _) {}),
-        keep.cast<List<int>>().pipe(s).catchError((Object _) {}),
-      ]);
+      await joinSockets(s, sub, k);
     } catch (e) {
       final last = _said['!${to.$1}'];
       if (last == null || DateTime.now().difference(last) > const Duration(minutes: 10)) {

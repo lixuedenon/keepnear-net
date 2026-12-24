@@ -37,6 +37,8 @@ jobs:
         shell: pwsh
         run: |
           dart pub get
+          dart test test/join_test.dart
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::join_test"; exit 1 }
           New-Item -ItemType Directory -Force out | Out-Null
           dart compile exe bin/keepnear_net.dart -o out/keepnear-net.exe
           if ($LASTEXITCODE -ne 0) { Write-Output "::error::did not compile"; exit 1 }

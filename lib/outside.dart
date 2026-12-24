@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'join.dart';
 import 'net_log.dart';
 
 /// Paired phones away from home reaching Keepnear (Keepnear 1.1+): this
@@ -240,19 +241,7 @@ class Outside {
         unawaited(k.done.catchError((Object _) {}));
         k.add(ascii.encode(to == null ? 'KN $who\n' : 'KNVIA $who\n'));
         if (first.isNotEmpty) k.add(first);
-        final keep = k;
-        // The phone's side, read on from where the first line ended; paused
-        // while the other side is slow to take it.
-        final up = StreamController<Uint8List>(onPause: sub.pause, onResume: sub.resume);
-        sub
-          ..onData(up.add)
-          ..onDone(() => unawaited(up.close()))
-          ..onError((Object _) => unawaited(up.close()))
-          ..resume();
-        await Future.wait([
-          keep.addStream(up.stream).then((_) => keep.close()).catchError((Object _) {}),
-          keep.cast<List<int>>().pipe(s).catchError((Object _) {}),
-        ]);
+        await joinSockets(s, sub, k);
       } catch (_) {
       } finally {
         k?.destroy();
