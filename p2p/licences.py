@@ -1,10 +1,11 @@
 # p2p/licences.py
-"""The licence texts of every library in keepnear-p2p (its Windows build)."""
+"""The licence texts of every library in keepnear-p2p (argument: the target it
+is built for; none: Windows)."""
 import json, pathlib, subprocess, sys
 
 sys.stdout.reconfigure(encoding="utf-8")
 m = json.loads(subprocess.run(
-    ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", "x86_64-pc-windows-msvc"],
+    ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", sys.argv[1] if len(sys.argv) > 1 else "x86_64-pc-windows-msvc"],
     cwd=pathlib.Path(__file__).parent, capture_output=True, check=True).stdout)
 print("keepnear-p2p is built from these libraries:\n")
 seen = {}

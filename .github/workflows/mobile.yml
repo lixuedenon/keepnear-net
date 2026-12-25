@@ -1,0 +1,94 @@
+# .github/workflows/mobile.yml
+# The direct connection as a library for Keepnear on phones (iPhone so far).
+# Runs when p2p/ changes. A commit whose message has "mobile: p2p-mobile-N":
+# published as a pre-release (never "latest": that is the PC helper's).
+name: Mobile library
+
+on:
+  push:
+    paths: ['p2p/**', '.github/workflows/mobile.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - name: Build for iPhone
+        working-directory: p2p
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios
+          cargo rustc --release --locked --lib --crate-type cdylib --target aarch64-apple-ios
+      - name: Put it in a framework
+        run: |
+          F=out/KeepnearP2P.framework
+          mkdir -p $F
+          cp p2p/target/aarch64-apple-ios/release/libkeepnear_p2p.dylib $F/KeepnearP2P
+          install_name_tool -id @rpath/KeepnearP2P.framework/KeepnearP2P $F/KeepnearP2P
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' p2p/Cargo.toml | head -1)
+          cat > $F/Info.plist <<P
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleDevelopmentRegion</key><string>en</string>
+          <key>CFBundleExecutable</key><string>KeepnearP2P</string>
+          <key>CFBundleIdentifier</key><string>io.github.lixuedenon.keepnear.p2p</string>
+          <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+          <key>CFBundleName</key><string>KeepnearP2P</string>
+          <key>CFBundlePackageType</key><string>FMWK</string>
+          <key>CFBundleShortVersionString</key><string>$V</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+          <key>MinimumOSVersion</key><string>13.0</string>
+          </dict></plist>
+          P
+          plutil -lint $F/Info.plist
+          python3 p2p/licences.py aarch64-apple-ios > $F/licences.txt
+          otool -L $F/KeepnearP2P
+          otool -l $F/KeepnearP2P | grep -A4 LC_BUILD_VERSION
+          nm -gU $F/KeepnearP2P | grep _kn_p2p_ | tee names.txt
+          test "$(wc -l < names.txt)" -eq 4
+          (cd out && zip -qry KeepnearP2P-ios.zip KeepnearP2P.framework)
+          shasum -a 256 out/KeepnearP2P-ios.zip | tee out/KeepnearP2P-ios.zip.sha256
+          echo "::notice::framework $(du -h $F/KeepnearP2P | cut -f1), zip $(du -h out/KeepnearP2P-ios.zip | cut -f1)"
+      - name: The same library on this Mac meets Iroh's servers
+        run: |
+          (cd p2p && cargo rustc --release --locked --lib --crate-type cdylib)
+          dart run p2p/try_library.dart "$PWD/p2p/target/release/libkeepnear_p2p.dylib"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeepnearP2P-ios
+          path: |
+            out/KeepnearP2P-ios.zip
+            out/KeepnearP2P-ios.zip.sha256
+
+  publish:
+    needs: ios
+    if: contains(github.event.head_commit.message, 'mobile: p2p-mobile-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: KeepnearP2P-ios
+          path: out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          TAG=$(printf '%s' "$MSG" | grep -oE 'p2p-mobile-[0-9]+' | head -1)
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Direct connection for phones ($TAG)" \
+            --notes "Library used inside Keepnear on iPhone (source: p2p/). Nothing to install by hand." \
+            out/KeepnearP2P-ios.zip out/KeepnearP2P-ios.zip.sha256
