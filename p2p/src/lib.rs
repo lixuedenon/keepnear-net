@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy},
     net::{TcpListener, TcpStream},
-    sync::{Mutex as AsyncMutex, OnceCell, Semaphore},
+    sync::{Mutex as AsyncMutex, Semaphore},
     time::{sleep, timeout},
 };
 
@@ -185,7 +185,7 @@ async fn bridge(tcp: TcpStream, mut tx: SendStream, mut rx: RecvStream) {
 }
 
 pub struct App {
-    ep: OnceCell<Endpoint>,
+    ep: AsyncMutex<Option<Endpoint>>,
     /// Keepnear's entry on 127.0.0.1 (0: nobody may come in).
     to: AtomicU16,
     /// The door for Keepnear's own connections out, and its key.
@@ -218,22 +218,32 @@ impl App {
         b.contains_key(&ip)
     }
 
-    /// Ready to be reached and to reach others (once).
+    /// Ready to be reached and to reach others.
     fn up(self: &Arc<Self>) -> Pin<Box<dyn Future<Output = Result<Endpoint>> + Send + '_>> {
         Box::pin(async move {
-            self.ep
-                .get_or_try_init(|| async {
-                    let ep = endpoint().await?;
-                    let door = TcpListener::bind(("127.0.0.1", 0)).await?;
-                    self.port.store(door.local_addr()?.port(), Ordering::SeqCst);
-                    tokio::spawn(self.clone().out_door(door));
-                    tokio::spawn(self.clone().come_in(ep.clone()));
-                    net_log("p2p", "iroh.network", "ready");
-                    Ok(ep)
-                })
-                .await
-                .cloned()
+            let mut now = self.ep.lock().await;
+            if let Some(ep) = now.as_ref() {
+                return Ok(ep.clone());
+            }
+            let ep = endpoint().await?;
+            tokio::spawn(self.clone().come_in(ep.clone()));
+            net_log("p2p", "iroh.network", "ready");
+            *now = Some(ep.clone());
+            Ok(ep)
         })
+    }
+
+    /// The door for Keepnear's own connections out. A phone closes it while
+    /// the app is in the background: opened anew when it does not answer.
+    async fn door(self: &Arc<Self>) -> Result<()> {
+        let p = self.port.load(Ordering::SeqCst);
+        if p != 0 && matches!(timeout(Duration::from_millis(500), TcpStream::connect(("127.0.0.1", p))).await, Ok(Ok(_))) {
+            return Ok(());
+        }
+        let door = TcpListener::bind(("127.0.0.1", 0)).await?;
+        self.port.store(door.local_addr()?.port(), Ordering::SeqCst);
+        tokio::spawn(self.clone().out_door(door));
+        Ok(())
     }
 
     // ------------------------------------------------------------ coming in
@@ -347,11 +357,19 @@ impl App {
 
     /// keepnear-net's side: "KNP2P <key> <id>\n", then the bytes.
     async fn out_door(self: Arc<Self>, door: TcpListener) {
+        let mine = door.local_addr().map(|a| a.port()).unwrap_or(0);
+        let mut failed = 0;
         loop {
             let Ok((tcp, _)) = door.accept().await else {
+                failed += 1;
+                // Closed for good (see [door]), and another one is open.
+                if failed > 20 && self.port.load(Ordering::SeqCst) != mine {
+                    return;
+                }
                 sleep(Duration::from_millis(200)).await;
                 continue;
             };
+            failed = 0;
             let me = self.clone();
             tokio::spawn(async move {
                 let _ = me.out_one(tcp).await;
@@ -395,6 +413,7 @@ impl App {
                 if let Some(t) = rq["to"].as_u64() {
                     self.to.store(t as u16, Ordering::SeqCst);
                 }
+                self.door().await?;
                 let ep = self.up().await?;
                 let online = timeout(Duration::from_secs(10), ep.online()).await.is_ok();
                 let me = match ep.addr().relay_urls().next() {
@@ -414,9 +433,15 @@ impl App {
             }
             // The phone woke up or changed networks: looked at anew at once.
             "network" => {
-                if let Some(ep) = self.ep.get() {
+                let ep = self.ep.lock().await.clone();
+                if let Some(ep) = ep {
                     ep.network_change().await;
                 }
+                Ok(json!({}))
+            }
+            // Switched off: nothing stays connected to any server.
+            "off" => {
+                self.end().await;
                 Ok(json!({}))
             }
             "ban" => {
@@ -442,7 +467,7 @@ fn parse_peer(t: &str) -> Result<(EndpointId, Option<RelayUrl>)> {
 impl App {
     pub fn new() -> Arc<Self> {
         Arc::new(App {
-            ep: OnceCell::new(),
+            ep: AsyncMutex::new(None),
             to: AtomicU16::new(0),
             port: AtomicU16::new(0),
             key: random_text(),
@@ -467,7 +492,10 @@ impl App {
     }
 
     pub async fn end(&self) {
-        if let Some(ep) = self.ep.get() {
+        self.to.store(0, Ordering::SeqCst);
+        self.peers.lock().unwrap().clear();
+        let ep = self.ep.lock().await.take();
+        if let Some(ep) = ep {
             let _ = timeout(Duration::from_secs(1), ep.close()).await;
         }
     }
