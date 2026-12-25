@@ -73,7 +73,7 @@ jobs:
 
   publish:
     needs: ios
-    if: contains(github.event.head_commit.message, 'mobile: p2p-mobile-')
+    if: "contains(github.event.head_commit.message, 'mobile: p2p-mobile-')"
     runs-on: ubuntu-latest
     permissions:
       contents: write
