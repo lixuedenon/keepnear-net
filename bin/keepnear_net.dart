@@ -14,7 +14,7 @@ import 'package:keepnear_net/ytdlp.dart';
 
 /// Keepnear's network helper. Keepnear starts it and talks to it one JSON
 /// object per line on stdin / stdout (see README.md). Ends when stdin ends.
-const String version = '1.5.1';
+const String version = '1.5.2';
 
 Future<void> main(List<String> argv) async {
   final home = File(Platform.resolvedExecutable).parent;
@@ -145,6 +145,10 @@ Future<void> main(List<String> argv) async {
           send({'id': id, 'ok': true, ...await p2p.start((rq['to'] as num?)?.toInt())});
         case 'p2p_connect':
           send({'id': id, 'ok': true, ...await p2p.connect('${rq['peer']}')});
+        case 'p2p_network':
+          // Keepnear 0.1.0-beta.222+: another Wi-Fi, a hotspot on or off.
+          await p2p.network();
+          send({'id': id, 'ok': true});
         case 'p2p_stop':
           await p2p.closeIn();
           send({'id': id, 'ok': true});

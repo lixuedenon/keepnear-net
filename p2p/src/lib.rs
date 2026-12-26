@@ -15,19 +15,19 @@ use std::{
     str::FromStr,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU16, Ordering},
+        atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, anyhow, bail};
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr,
+    Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr, Watcher,
     endpoint::{Connection, Incoming, IncomingAddr, PortmapperConfig, RecvStream, SendStream, presets},
 };
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt, copy},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::{Mutex as AsyncMutex, Semaphore},
     time::{sleep, timeout},
@@ -38,6 +38,10 @@ pub mod ffi;
 const ALPN: &[u8] = b"keepnear-p2p/1";
 /// How long punching may take before giving up.
 const PUNCH: Duration = Duration::from_secs(12);
+/// Begun anew by itself (1.7.0): at most this often, and ever less often
+/// while that does not help (a network that lets nothing through).
+const ANEW: Duration = Duration::from_secs(60);
+const ANEW_MOST: Duration = Duration::from_secs(30 * 60);
 
 /// Where answers and notes go.
 pub struct Out {
@@ -163,6 +167,59 @@ fn guard(c: Connection, who: String) {
     });
 }
 
+/// What the servers see of this device: the public address a direct
+/// connection needs. None: no answer over UDP (then nothing can be punched).
+async fn seen(ep: &Endpoint) -> (Option<String>, String) {
+    let mut w = ep.net_report();
+    let Ok(r) = timeout(Duration::from_secs(6), w.initialized()).await else {
+        return (None, "no look at the network yet".into());
+    };
+    let at = r.global_v4.map(|a| a.to_string()).or(r.global_v6.map(|a| a.to_string()));
+    let say = match &at {
+        Some(a) => format!(
+            "seen from outside at {a}{}",
+            if r.mapping_varies_by_dest() == Some(true) { ", another port for everyone (hard to punch)" } else { "" }
+        ),
+        None => format!("not seen from outside (UDP answers: IPv4 {}, IPv6 {})", r.udp_v4, r.udp_v6),
+    };
+    (at, say)
+}
+
+/// Where the other side was tried, for the log.
+fn tried(c: &Connection) -> String {
+    let all: Vec<String> = c
+        .paths()
+        .iter()
+        .map(|p| match p.remote_addr() {
+            TransportAddr::Ip(a) => a.to_string(),
+            _ => "server".into(),
+        })
+        .collect();
+    if all.is_empty() { "nowhere".into() } else { all.join(", ") }
+}
+
+/// What has passed through, both ways: is something being sent now?
+static PASSED: AtomicU64 = AtomicU64::new(0);
+
+async fn copy(from: &mut (impl AsyncRead + Unpin), to: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
+    let mut b = vec![0u8; 64 * 1024];
+    loop {
+        let n = AsyncReadExt::read(from, &mut b).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        AsyncWriteExt::write_all(to, &b[..n]).await?;
+        PASSED.fetch_add(n as u64, Ordering::Relaxed);
+    }
+}
+
+/// More than the small talk of a live link passes now.
+async fn busy() -> bool {
+    let was = PASSED.load(Ordering::Relaxed);
+    sleep(Duration::from_secs(3)).await;
+    PASSED.load(Ordering::Relaxed) - was > 24 * 1024
+}
+
 /// Both ways until both ends are done; an error on one side ends both.
 async fn bridge(tcp: TcpStream, mut tx: SendStream, mut rx: RecvStream) {
     let _ = tcp.set_nodelay(true);
@@ -194,6 +251,10 @@ pub struct App {
     peers: Mutex<HashMap<EndpointId, Arc<AsyncMutex<Option<Connection>>>>>,
     banned: Mutex<HashMap<IpAddr, Instant>>,
     said: Mutex<HashMap<String, Instant>>,
+    /// Begun anew: when last, and how often in a row without help.
+    anew: AsyncMutex<(Option<Instant>, u32)>,
+    /// The network changed while something was being sent: anew later.
+    later: AtomicBool,
 }
 
 impl App {
@@ -227,10 +288,86 @@ impl App {
             }
             let ep = endpoint().await?;
             tokio::spawn(self.clone().come_in(ep.clone()));
+            tokio::spawn(self.clone().watch(ep.clone()));
             net_log("p2p", "iroh.network", "ready");
             *now = Some(ep.clone());
             Ok(ep)
         })
+    }
+
+    /// While [ep] is in use: has it lost sight of the network? (Seen on a PC
+    /// whose hotspot came on just after the start: met by others, but no
+    /// direct way for hours, until this program was ended — 1.7.0.)
+    async fn watch(self: Arc<Self>, ep: Endpoint) {
+        let _ = timeout(Duration::from_secs(20), ep.online()).await;
+        note(seen(&ep).await.1);
+        let mut blind = 0;
+        loop {
+            sleep(Duration::from_secs(60)).await;
+            if ep.is_closed() {
+                return;
+            }
+            if self.later.load(Ordering::SeqCst) {
+                self.clone().begin_anew("the network changed").await;
+                continue;
+            }
+            blind = if seen(&ep).await.0.is_some() { 0 } else { blind + 1 };
+            if blind >= 3 {
+                blind = 0;
+                self.clone().begin_anew("no longer seen from outside").await;
+            }
+        }
+    }
+
+    /// Closes the endpoint and opens a new one (same identity): what ending
+    /// this program and starting it again does. Never while something is
+    /// being sent; links that only wait come back by themselves.
+    fn begin_anew(self: Arc<Self>, why: &'static str) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async move {
+            // One at a time.
+            let Ok(mut a) = self.anew.try_lock() else { return };
+            let wait = ANEW.saturating_mul(1 << a.1.min(5)).min(ANEW_MOST);
+            if a.0.is_some_and(|t| t.elapsed() < wait) {
+                return;
+            }
+            if self.ep.lock().await.is_none() {
+                return;
+            }
+            if busy().await {
+                self.later.store(true, Ordering::SeqCst);
+                return;
+            }
+            self.later.store(false, Ordering::SeqCst);
+            *a = (Some(Instant::now()), a.1 + 1);
+            note(format!("{why}: begun anew"));
+            let old = self.ep.lock().await.take();
+            if let Some(ep) = old {
+                let _ = timeout(Duration::from_secs(2), ep.close()).await;
+            }
+            match self.up().await {
+                Ok(ep) => {
+                    let _ = timeout(Duration::from_secs(10), ep.online()).await;
+                }
+                Err(e) => note(format!("not begun anew: {e:#}")),
+            }
+        })
+    }
+
+    /// Met at the server, but no direct way: said with what is known, and
+    /// begun anew (the next try may work).
+    async fn not_direct(self: &Arc<Self>, ep: &Endpoint, c: &Connection) {
+        if self.first(&format!("nd {}", c.remote_id())) {
+            note(format!("met, but no direct way: tried {}; this device {}", tried(c), seen(ep).await.1));
+        }
+        tokio::spawn(self.clone().begin_anew("no direct way"));
+    }
+
+    /// It works (or all is different now): begun anew without a longer
+    /// delay the next time it is needed.
+    async fn works(&self) {
+        if let Ok(mut a) = self.anew.try_lock() {
+            a.1 = 0;
+        }
     }
 
     /// The door for Keepnear's own connections out. A phone closes it while
@@ -262,6 +399,7 @@ impl App {
                 continue;
             }
             let me = self.clone();
+            let ep = ep.clone();
             tokio::spawn(async move {
                 let _place = place;
                 let from = match i.remote_addr() {
@@ -269,7 +407,7 @@ impl App {
                     IncomingAddr::Relay { url, .. } => format!("{url}"),
                     _ => "?".into(),
                 };
-                if let Err(e) = me.guest(i).await {
+                if let Err(e) = me.guest(&ep, i).await {
                     if me.first(&format!("in {from}")) {
                         note(format!("nothing came of a connection from {from}: {e:#}"));
                     }
@@ -278,11 +416,12 @@ impl App {
         }
     }
 
-    async fn guest(self: &Arc<Self>, i: Incoming) -> Result<()> {
+    async fn guest(self: &Arc<Self>, ep: &Endpoint, i: Incoming) -> Result<()> {
         let c = timeout(Duration::from_secs(15), async { i.await.map_err(|e| anyhow!("{e:#}")) })
             .await
             .context("timed out")??;
         let Some((ip, rtt)) = direct(&c, PUNCH + Duration::from_secs(3)).await else {
+            self.not_direct(ep, &c).await;
             c.close(1u32.into(), b"not direct");
             bail!("no direct way");
         };
@@ -293,6 +432,7 @@ impl App {
         if self.first(&format!("ok {ip}")) {
             net_log("in", &ip.to_string(), "connected (p2p)");
         }
+        self.works().await;
         note(format!("in: direct from {ip}, {} ms", rtt.as_millis()));
         guard(c.clone(), ip.to_string());
         while let Ok((tx, rx)) = c.accept_bi().await {
@@ -343,12 +483,14 @@ impl App {
             .context("not found")?
             .map_err(|e| anyhow!("not found: {e:#}"))?;
         let Some((ip, rtt)) = direct(&c, PUNCH).await else {
+            self.not_direct(&ep, &c).await;
             c.close(1u32.into(), b"not direct");
             bail!("no direct way");
         };
         if self.first(&format!("out {ip}")) {
             net_log("out", &ip.to_string(), "connected (p2p)");
         }
+        self.works().await;
         note(format!("out: direct to {ip}, {} ms", rtt.as_millis()));
         guard(c.clone(), ip.to_string());
         *now = Some(c.clone());
@@ -436,6 +578,13 @@ impl App {
                 let ep = self.ep.lock().await.clone();
                 if let Some(ep) = ep {
                     ep.network_change().await;
+                    // A PC (1.7.0): anew altogether once it has settled.
+                    if rq["anew"] == true {
+                        sleep(Duration::from_secs(2)).await;
+                        self.works().await;
+                        self.later.store(true, Ordering::SeqCst);
+                        self.clone().begin_anew("the network changed").await;
+                    }
                 }
                 Ok(json!({}))
             }
@@ -474,6 +623,8 @@ impl App {
             peers: Mutex::default(),
             banned: Mutex::default(),
             said: Mutex::default(),
+            anew: AsyncMutex::new((None, 0)),
+            later: AtomicBool::new(false),
         })
     }
 

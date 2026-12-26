@@ -59,7 +59,8 @@ and writes `KNOUT <key> <host>:<port>` (the key is given to Keepnear only);
 this program dials there and passes the bytes both ways — again Keepnear's own
 TLS, end to end. Each place dialled is written to the network log.
 
-Directly to another home (`p2p_start`, `p2p_connect`, `p2p_stop`, 1.5.0):
+Directly to another home (`p2p_start`, `p2p_connect`, `p2p_stop`, 1.5.0; `p2p_network`,
+1.5.2: this PC's network changed, looked at anew):
 `p2p_start` gives this PC's lasting address (its key is in `p2p.key`) and, with
 `to`, lets others in: each connection is handed to Keepnear there after one line
 `KN p2p:<address>`. After `p2p_connect` with another PC's address,

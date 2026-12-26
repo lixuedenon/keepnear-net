@@ -97,6 +97,12 @@ class P2p {
     return {'address': r['address'], 'ms': r['ms']};
   }
 
+  /// This PC's network changed (1.5.2): looked at anew, so others can
+  /// reach it directly there. Nothing to do when it does not run.
+  Future<void> network() async {
+    if (_p != null) await _call('network', {'anew': true});
+  }
+
   Future<void> ban(String address, int minutes) async {
     if (_p != null) await _call('ban', {'address': address, 'minutes': minutes});
   }
