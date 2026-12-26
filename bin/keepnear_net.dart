@@ -7,14 +7,13 @@ import 'package:keepnear_net/deno.dart';
 import 'package:keepnear_net/fetch.dart';
 import 'package:keepnear_net/net_log.dart';
 import 'package:keepnear_net/dial.dart';
-import 'package:keepnear_net/outside.dart';
 import 'package:keepnear_net/p2p.dart';
 import 'package:keepnear_net/self_update.dart';
 import 'package:keepnear_net/ytdlp.dart';
 
 /// Keepnear's network helper. Keepnear starts it and talks to it one JSON
 /// object per line on stdin / stdout (see README.md). Ends when stdin ends.
-const String version = '1.5.2';
+const String version = '1.6.0';
 
 Future<void> main(List<String> argv) async {
   final home = File(Platform.resolvedExecutable).parent;
@@ -23,9 +22,8 @@ Future<void> main(List<String> argv) async {
   final deno = Deno(home, log);
   final fetcher = Fetcher(yt, log);
   final self = SelfUpdate(home, log, version);
-  final outside = Outside(log);
   final p2p = P2p(home, log);
-  final dialer = Dialer(log, p2p);
+  final dialer = Dialer(p2p);
 
   // Keepnear reads UTF-8 (names in any language).
   stdout.encoding = utf8;
@@ -128,16 +126,8 @@ Future<void> main(List<String> argv) async {
             progress: progress,
           ));
           send({'id': id, 'ok': true, 'path': path});
-        case 'outside_start':
-          // Keepnear 1.1+: paired phones away from home.
-          final st = await outside.start((rq['ext'] as num).toInt(), (rq['to'] as num).toInt());
-          send({'id': id, 'ok': true, ...st});
-        case 'outside_status':
-          // The public address again (it may have changed).
-          if (rq['refresh'] == true) outside.publicIp = await Outside.stunAddress() ?? outside.publicIp;
-          send({'id': id, 'ok': true, ...outside.status()});
         case 'dial_start':
-          // Keepnear 1.4+: connections out to PCs paired from afar.
+          // Keepnear 1.4+: connections out to PCs in other homes (directly).
           send({'id': id, 'ok': true, ...await dialer.start()});
         case 'p2p_start':
           // Keepnear 1.5+: straight to a PC in another home, no port open.
@@ -152,22 +142,19 @@ Future<void> main(List<String> argv) async {
         case 'p2p_stop':
           await p2p.closeIn();
           send({'id': id, 'ok': true});
-        case 'outside_stop':
-          await outside.stop();
-          send({'id': id, 'ok': true});
+        // From Keepnear, about who came in directly ("p2p:<address>"): one of
+        // its devices / wrong tries / many wrong tries from everywhere.
         case 'good':
-          outside.good('${rq['address']}');
+          await p2p.good(_address(rq));
           send({'id': id, 'ok': true});
         case 'brake':
-          outside.brake(Duration(minutes: (rq['minutes'] as num?)?.toInt() ?? 30));
+          await p2p.brake((rq['minutes'] as num?)?.toInt() ?? 30);
+          log.add('brake', '-', '${(rq['minutes'] as num?)?.toInt() ?? 30} min');
           send({'id': id, 'ok': true});
         case 'ban':
-          final from = '${rq['address']}', minutes = (rq['minutes'] as num?)?.toInt() ?? 60;
-          if (from.startsWith('p2p:')) {
-            await p2p.ban(from.substring(4), minutes);
-          } else {
-            outside.ban(from, Duration(minutes: minutes));
-          }
+          final from = _address(rq), minutes = (rq['minutes'] as num?)?.toInt() ?? 60;
+          await p2p.ban(from, minutes);
+          log.add('ban', from, '$minutes min');
           send({'id': id, 'ok': true});
         case 'cancel':
           send({'id': id, 'ok': await fetcher.cancel((rq['target'] as num?)?.toInt() ?? -1)});
@@ -199,9 +186,13 @@ Future<void> main(List<String> argv) async {
   // Keepnear went away: stop what still runs.
   await p2p.stop();
   await fetcher.cancelAll();
-  await outside.stop();
   await dialer.stop();
   exit(0);
+}
+
+String _address(Map<String, Object?> rq) {
+  final a = '${rq['address']}';
+  return a.startsWith('p2p:') ? a.substring(4) : a;
 }
 
 /// Failed with the newest yt-dlp / Deno already there.

@@ -6,34 +6,27 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'join.dart';
-import 'net_log.dart';
 import 'p2p.dart';
 
 /// Connections out to another home (1.4.0): Keepnear itself never goes
 /// online, so when it talks to a PC paired from afar, it connects to this
 /// helper on 127.0.0.1 and writes one line first:
 ///
-///     KNOUT <key> <host>:<port>\n
+///     KNOUT <key> p2p:<peer>\n
 ///
-/// The helper dials there and passes everything on both ways — Keepnear's
+/// The helper has a direct connection opened to it (p2p.dart; since 1.6.0
+/// nothing else can be dialled) and passes everything on both ways — Keepnear's
 /// own end-to-end TLS, which this program never reads. [key] (random per
 /// run, given to Keepnear only) keeps other programs on this PC from using
 /// it to go online.
 class Dialer {
-  Dialer(this.log, [this.p2p]);
+  Dialer(this.p2p);
 
-  final NetLog log;
-
-  /// For "KNOUT <key> p2p:<peer>" (1.5.0): a PC reached directly.
-  final P2p? p2p;
+  final P2p p2p;
   ServerSocket? _server;
   late final String key = base64Url.encode(List<int>.generate(18, (_) => Random.secure().nextInt(256))).replaceAll('=', '');
-  final Map<String, DateTime> _said = {};
 
   int? get port => _server?.port;
-
-  /// Tests only: this PC may be dialled too.
-  bool loopbackForTest = false;
 
   Future<Map<String, Object?>> start() async {
     if (_server == null) {
@@ -77,54 +70,26 @@ class Dialer {
       sub.pause();
       final parts = ascii.decode(head.sublist(0, nl), allowInvalid: true).trim().split(' ');
       final rest = Uint8List.fromList(head.sublist(nl + 1));
-      if (parts.length == 3 && parts[0] == 'KNOUT' && parts[1] == key && parts[2].startsWith('p2p:') && p2p != null) {
-        unawaited(_pass(s, sub, ('p2p', 0), rest, open: () => p2p!.open(parts[2].substring(4))));
+      if (parts.length == 3 && parts[0] == 'KNOUT' && parts[1] == key && parts[2].startsWith('p2p:')) {
+        unawaited(_pass(s, sub, rest, parts[2].substring(4)));
         return;
       }
-      final to = parts.length == 3 && parts[0] == 'KNOUT' && parts[1] == key ? _target(parts[2], loopbackForTest) : null;
-      if (to == null) {
-        unawaited(sub.cancel());
-        s.destroy();
-        return;
-      }
-      unawaited(_pass(s, sub, to, rest));
+      unawaited(sub.cancel());
+      s.destroy();
     }, onError: (Object _) => s.destroy(), onDone: () {
       if (!decided) s.destroy();
     });
   }
 
-  /// "host:port" (IPv4, IPv6 in [brackets], or a name); never this PC.
-  static (String, int)? _target(String spec, bool loopback) {
-    final i = spec.lastIndexOf(':');
-    if (i <= 0) return null;
-    var host = spec.substring(0, i);
-    if (host.startsWith('[') && host.endsWith(']')) host = host.substring(1, host.length - 1);
-    final port = int.tryParse(spec.substring(i + 1));
-    if (host.isEmpty || port == null || port < 1 || port > 65535) return null;
-    final ip = InternetAddress.tryParse(host);
-    if (!loopback && (ip != null && ip.isLoopback || host.toLowerCase() == 'localhost')) return null;
-    return (host, port);
-  }
-
-  Future<void> _pass(Socket s, StreamSubscription<Uint8List> sub, (String, int) to, Uint8List first, {Future<Socket> Function()? open}) async {
+  Future<void> _pass(Socket s, StreamSubscription<Uint8List> sub, Uint8List first, String peer) async {
     Socket? k;
     try {
-      k = open != null ? await open() : await Socket.connect(to.$1, to.$2, timeout: const Duration(seconds: 8));
+      // (keepnear-p2p writes to the network log.)
+      k = await p2p.open(peer);
       unawaited(k.done.catchError((Object _) {}));
-      final last = _said[to.$1];
-      // (keepnear-p2p writes its own.)
-      if (open == null && (last == null || DateTime.now().difference(last) > const Duration(minutes: 10))) {
-        _said[to.$1] = DateTime.now();
-        log.add('out', to.$1, 'connected');
-      }
       if (first.isNotEmpty) k.add(first);
       await joinSockets(s, sub, k);
-    } catch (e) {
-      final last = _said['!${to.$1}'];
-      if (last == null || DateTime.now().difference(last) > const Duration(minutes: 10)) {
-        _said['!${to.$1}'] = DateTime.now();
-        log.add('out', to.$1, 'failed: ${'$e'.split('\n').first}');
-      }
+    } catch (_) {
     } finally {
       k?.destroy();
       s.destroy();

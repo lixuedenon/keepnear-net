@@ -241,6 +241,50 @@ async fn bridge(tcp: TcpStream, mut tx: SendStream, mut rx: RecvStream) {
     let _ = tokio::try_join!(up, down);
 }
 
+/// Too many tries (1.8.0; the open port had the same): an address that
+/// knocks dozens of times a minute is stopped; while the brake is on
+/// (Keepnear saw many wrong tries from many addresses), known addresses
+/// pass and new ones only a few a minute.
+#[derive(Default)]
+struct Knocks {
+    recent: HashMap<IpAddr, Vec<Instant>>,
+    good: HashMap<IpAddr, Instant>,
+    brake: Option<Instant>,
+    new: Vec<Instant>,
+}
+
+impl Knocks {
+    /// None: may come in. Some(true): knocks too often; Some(false): not now.
+    fn no(&mut self, ip: IpAddr, now: Instant) -> Option<bool> {
+        let minute = Duration::from_secs(60);
+        let fresh = |t: &Instant| now.duration_since(*t) < minute;
+        if self.recent.len() > 2000 {
+            self.recent.retain(|_, l| l.iter().any(fresh));
+        }
+        let l = self.recent.entry(ip).or_default();
+        l.retain(fresh);
+        l.push(now);
+        if l.len() > 40 {
+            return Some(true);
+        }
+        if self.brake.is_some_and(|until| now < until) && !self.good.contains_key(&ip) {
+            self.new.retain(fresh);
+            if self.new.len() >= 3 {
+                return Some(false);
+            }
+            self.new.push(now);
+        }
+        None
+    }
+
+    fn known(&mut self, ip: IpAddr, now: Instant) {
+        if self.good.len() > 500 {
+            self.good.clear();
+        }
+        self.good.insert(ip, now);
+    }
+}
+
 pub struct App {
     ep: AsyncMutex<Option<Endpoint>>,
     /// Keepnear's entry on 127.0.0.1 (0: nobody may come in).
@@ -250,6 +294,8 @@ pub struct App {
     key: String,
     peers: Mutex<HashMap<EndpointId, Arc<AsyncMutex<Option<Connection>>>>>,
     banned: Mutex<HashMap<IpAddr, Instant>>,
+    /// Who knocks how often, and the brake.
+    knocks: Mutex<Knocks>,
     said: Mutex<HashMap<String, Instant>>,
     /// Begun anew: when last, and how often in a row without help.
     anew: AsyncMutex<(Option<Instant>, u32)>,
@@ -429,6 +475,15 @@ impl App {
             c.close(3u32.into(), b"");
             bail!("stopped for a while");
         }
+        let no = self.knocks.lock().unwrap().no(ip, Instant::now());
+        if let Some(often) = no {
+            if often {
+                self.banned.lock().unwrap().insert(ip, Instant::now() + Duration::from_secs(600));
+                net_log("ban", &ip.to_string(), "10 min");
+            }
+            c.close(3u32.into(), b"");
+            bail!("{}", if often { "knocks too often" } else { "not now (many wrong tries)" });
+        }
         if self.first(&format!("ok {ip}")) {
             net_log("in", &ip.to_string(), "connected (p2p)");
         }
@@ -599,6 +654,16 @@ impl App {
                 self.banned.lock().unwrap().insert(ip, until);
                 Ok(json!({}))
             }
+            "good" => {
+                let ip = IpAddr::from_str(rq["address"].as_str().unwrap_or(""))?;
+                self.knocks.lock().unwrap().known(ip, Instant::now());
+                Ok(json!({}))
+            }
+            "brake" => {
+                let until = Instant::now() + Duration::from_secs(60 * rq["minutes"].as_u64().unwrap_or(30));
+                self.knocks.lock().unwrap().brake = Some(until);
+                Ok(json!({}))
+            }
             o => bail!("unknown op {o}"),
         }
     }
@@ -622,6 +687,7 @@ impl App {
             key: random_text(),
             peers: Mutex::default(),
             banned: Mutex::default(),
+            knocks: Mutex::default(),
             said: Mutex::default(),
             anew: AsyncMutex::new((None, 0)),
             later: AtomicBool::new(false),
@@ -649,5 +715,29 @@ impl App {
         if let Some(ep) = ep {
             let _ = timeout(Duration::from_secs(1), ep.close()).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knocking() {
+        let (mut k, now) = (Knocks::default(), Instant::now());
+        let ip = |n: u8| IpAddr::from([203, 0, 113, n]);
+        for _ in 0..40 {
+            assert_eq!(k.no(ip(1), now), None);
+        }
+        assert_eq!(k.no(ip(1), now), Some(true));
+        // The brake: three new ones a minute, known ones always.
+        k.known(ip(9), now);
+        k.brake = Some(now + Duration::from_secs(1800));
+        for n in 2..5 {
+            assert_eq!(k.no(ip(n), now), None);
+        }
+        assert_eq!(k.no(ip(5), now), Some(false));
+        assert_eq!(k.no(ip(9), now), None);
+        assert_eq!(k.no(ip(6), now + Duration::from_secs(61)), None);
     }
 }

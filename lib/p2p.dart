@@ -107,6 +107,16 @@ class P2p {
     if (_p != null) await _call('ban', {'address': address, 'minutes': minutes});
   }
 
+  /// One of Keepnear's devices came from [address]: it passes the brake.
+  Future<void> good(String address) async {
+    if (_p != null) await _call('good', {'address': address});
+  }
+
+  /// Many wrong tries: for a while only known addresses, few new ones.
+  Future<void> brake(int minutes) async {
+    if (_p != null) await _call('brake', {'minutes': minutes});
+  }
+
   /// One connection to [peer] (after [connect]).
   Future<Socket> open(String peer) async {
     if (_door == null) await start();
