@@ -1,0 +1,34 @@
+# .github/workflows/web-test.yml
+name: Web test
+on:
+  push:
+    branches: [web-test]
+permissions: { contents: write }
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: dotnet publish webtest.csproj -c Release -o out/Keepnear-Web-Test
+      - name: Try it
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse out/Keepnear-Web-Test try
+          $p = Start-Process try/Keepnear-Web-Test.exe -ArgumentList --auto -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); echo "::warning::still open" }
+          Get-Content try/keepnear-web-test.txt -Encoding utf8
+          Get-ChildItem out -Recurse | Select-Object FullName, Length
+          New-Item -ItemType Directory shots | Out-Null
+          Copy-Item try/*.png, try/*.txt shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
+      - name: Publish
+        if: contains(github.event.head_commit.message, 'publish web-test-')
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}", MSG: "${{ github.event.head_commit.message }}" }
+        run: |
+          T=$(echo "$MSG" | grep -o 'web-test-[0-9]*' | head -1)
+          (cd out && 7z a -bso0 ../Keepnear-Web-Test.zip Keepnear-Web-Test)
+          gh release create "$T" --prerelease --latest=false --target "$GITHUB_SHA" -t "$T" -n "Only a test program, not part of Keepnear. See README.md." Keepnear-Web-Test.zip
