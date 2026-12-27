@@ -6,9 +6,14 @@ import android.os.Bundle;
 import android.util.Log;
 
 public class Trial extends Activity {
+    /** The system may make the activity anew; the library opens once. */
+    private static boolean started;
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (started) return;
+        started = true;
         final String peer = getIntent().getStringExtra("peer");
         new Thread(() -> {
             String r;
