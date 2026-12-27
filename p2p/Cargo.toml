@@ -9,6 +9,8 @@ publish = false
 [features]
 # Only for the simulated network in tests: own servers, certificates unchecked.
 sim = ["iroh/test-utils", "dep:iroh-relay"]
+# Only for the trial app (android-trial/): one call that tries it all.
+trial = []
 
 [dependencies]
 iroh = { version = "=1.7.0", features = ["unstable-net-report"] }
@@ -17,6 +19,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"
 serde_json = "1"
 anyhow = "1"
 getrandom = "0.3"
+
+# Keepnear on Android hands over the app's context (the network's DNS).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 
 [profile.release]
 opt-level = "s"

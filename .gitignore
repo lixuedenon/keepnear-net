@@ -3,3 +3,7 @@
 out/
 pubspec.lock
 target/
+build/
+.gradle/
+jniLibs/
+peer.*.log

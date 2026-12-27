@@ -1,5 +1,5 @@
 # .github/workflows/mobile.yml
-# The direct connection as a library for Keepnear on phones (iPhone so far).
+# The direct connection as a library for Keepnear on phones.
 # Runs when p2p/ changes. A commit whose message has "mobile: p2p-mobile-N":
 # published as a pre-release (never "latest": that is the PC helper's).
 name: Mobile library
@@ -71,8 +71,63 @@ jobs:
             out/KeepnearP2P-ios.zip
             out/KeepnearP2P-ios.zip.sha256
 
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for Android (and, for the trial, for the emulator)
+        working-directory: p2p
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android x86_64-linux-android
+          B=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          for t in aarch64 x86_64; do
+            T=$(echo $t | tr a-z A-Z)
+            export CC_${t}_linux_android=$B/$t-linux-android24-clang AR_${t}_linux_android=$B/llvm-ar
+            export CARGO_TARGET_${T}_LINUX_ANDROID_LINKER=$B/$t-linux-android24-clang
+          done
+          # 16 KB pages (newer phones).
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libkeepnear_p2p.so"
+          cargo rustc --release --locked --lib --crate-type cdylib --target aarch64-linux-android
+          cargo rustc --release --locked --lib --crate-type cdylib --target x86_64-linux-android --features trial
+          F=../out/android
+          mkdir -p $F android-trial/src/main/jniLibs/x86_64
+          cp target/aarch64-linux-android/release/libkeepnear_p2p.so $F/
+          cp target/x86_64-linux-android/release/libkeepnear_p2p.so android-trial/src/main/jniLibs/x86_64/
+          python3 licences.py aarch64-linux-android > $F/licences.txt
+          $B/llvm-readelf -dl $F/libkeepnear_p2p.so | grep -E "NEEDED|SONAME|LOAD"
+          $B/llvm-nm -D --defined-only $F/libkeepnear_p2p.so | grep -E " (kn_p2p_|Java_)" | tee names.txt
+          test "$(wc -l < names.txt)" -eq 5
+          (cd $F && zip -qr ../KeepnearP2P-android.zip .)
+          cd ../out && sha256sum KeepnearP2P-android.zip | tee KeepnearP2P-android.zip.sha256
+          echo "::notice::library $(du -h android/libkeepnear_p2p.so | cut -f1), zip $(du -h KeepnearP2P-android.zip | cut -f1)"
+      - name: The "PC" and the trial app
+        working-directory: p2p
+        run: |
+          cargo build --release --locked
+          cd android-trial && gradle --no-daemon -q assembleDebug && ls build/outputs/apk/debug
+      - name: Emulator allowed
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: As an app on Android 9
+        uses: reactivecircus/android-emulator-runner@v2
+        with: { api-level: 28, arch: x86_64, script: bash p2p/android-trial/run.sh $PWD/p2p/target/release/keepnear-p2p }
+      - run: pkill -f peer.py; rm -f p2p/android-trial/peer.txt; true
+      - name: As an app on Android 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with: { api-level: 35, target: google_apis, arch: x86_64, script: bash p2p/android-trial/run.sh $PWD/p2p/target/release/keepnear-p2p }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeepnearP2P-android
+          path: |
+            out/KeepnearP2P-android.zip
+            out/KeepnearP2P-android.zip.sha256
+
   publish:
-    needs: ios
+    needs: [ios, android]
     if: "contains(github.event.head_commit.message, 'mobile: p2p-mobile-')"
     runs-on: ubuntu-latest
     permissions:
@@ -80,7 +135,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: KeepnearP2P-ios
+          pattern: KeepnearP2P-*
+          merge-multiple: true
           path: out
       - name: Publish
         env:
@@ -90,5 +146,5 @@ jobs:
           TAG=$(printf '%s' "$MSG" | grep -oE 'p2p-mobile-[0-9]+' | head -1)
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Direct connection for phones ($TAG)" \
-            --notes "Library used inside Keepnear on iPhone (source: p2p/). Nothing to install by hand." \
-            out/KeepnearP2P-ios.zip out/KeepnearP2P-ios.zip.sha256
+            --notes "Library used inside Keepnear on iPhone and Android (source: p2p/). Nothing to install by hand." \
+            out/KeepnearP2P-*.zip out/KeepnearP2P-*.zip.sha256
