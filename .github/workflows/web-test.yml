@@ -21,7 +21,7 @@ jobs:
           Get-ChildItem out -Recurse | Select-Object FullName, Length
           Add-Type -AssemblyName System.Drawing
           foreach ($f in Get-ChildItem try/shot*.png) {
-            $i = [Drawing.Image]::FromFile($f.FullName); $b = New-Object Drawing.Bitmap $i, 640, ([int](640 * $i.Height / $i.Width))
+            $i = [Drawing.Image]::FromFile($f.FullName); $b = New-Object Drawing.Bitmap $i, 420, ([int](420 * $i.Height / $i.Width))
             $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg); $i.Dispose()
             $t = [Convert]::ToBase64String($m.ToArray()); for ($k = 0; $k -lt $t.Length; $k += 3000) { echo "PIC $($f.BaseName) $($t.Substring($k, [Math]::Min(3000, $t.Length - $k)))" }
           }

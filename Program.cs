@@ -42,11 +42,26 @@ class Main : Form
 {
     readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
     readonly FlowLayoutPanel bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6), WrapContents = false };
-    readonly TextBox address = new TextBox { Width = 420, Margin = new Padding(6, 6, 6, 0) };
+    readonly TextBox address = new TextBox { Width = 330, Margin = new Padding(6, 6, 6, 0) };
     readonly CheckBox block = new CheckBox { Text = "屏蔽广告", Checked = true, AutoSize = true, Enabled = false, Margin = new Padding(12, 8, 6, 0) };
     readonly Label state = new Label { Dock = DockStyle.Bottom, AutoSize = false, Height = 28, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0), Text = "正在准备…" };
     readonly Timer watch = new Timer { Interval = 1000 };
     readonly bool auto;
+    /// To pick from: the big video sites with free videos.
+    static readonly (string, string)[] sites =
+    {
+        ("YouTube", "https://www.youtube.com/"),
+        ("哔哩哔哩", "https://www.bilibili.com/"),
+        ("腾讯视频", "https://v.qq.com/"),
+        ("爱奇艺", "https://www.iqiyi.com/"),
+        ("优酷", "https://www.youku.com/"),
+        ("芒果TV", "https://www.mgtv.com/"),
+        ("抖音", "https://www.douyin.com/"),
+        ("央视网", "https://tv.cctv.com/"),
+        ("Dailymotion", "https://www.dailymotion.com/"),
+        ("Twitch", "https://www.twitch.tv/"),
+        ("Vimeo", "https://vimeo.com/watch"),
+    };
     CoreWebView2BrowserExtension blocker;
     string last = "";
     int adSeconds;
@@ -66,11 +81,20 @@ class Main : Form
         B("←", () => web.GoBack());
         B("→", () => web.GoForward());
         B("刷新", () => web.Reload());
-        B("YouTube", () => Go("https://www.youtube.com/"));
-        B("哔哩哔哩", () => Go("https://www.bilibili.com/"));
+        var pick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130, Margin = new Padding(6, 6, 0, 0), MaxDropDownItems = 20 };
+        pick.Items.Add("选网站…");
+        foreach (var x in sites) pick.Items.Add(x.Item1);
+        pick.SelectedIndex = 0;
+        pick.SelectionChangeCommitted += (_, __) => { if (pick.SelectedIndex > 0) { Go(sites[pick.SelectedIndex - 1].Item2); web.Focus(); } };
+        bar.Controls.Add(pick);
         bar.Controls.Add(address);
         bar.Controls.Add(block);
-        B("打开记录文件", () => System.Diagnostics.Process.Start("notepad.exe", "\"" + Path.Combine(Log.Here, "keepnear-web-test.txt") + "\""));
+        // What the program cannot see by itself on every site.
+        void Mark(string t, string note) => B(t, () => { Log.Say($"MARK {Site()}: {note}, blocker {(block.Checked ? "on" : "off")}"); state.Text = "已记下：" + Site() + " " + t; });
+        Mark("没广告", "no ads");
+        Mark("有广告", "ads seen");
+        Mark("放不了", "does not play");
+        B("记录", () => System.Diagnostics.Process.Start("notepad.exe", "\"" + Path.Combine(Log.Here, "keepnear-web-test.txt") + "\""));
         address.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Go(address.Text); } };
         Shown += async (_, __) => await Start();
     }
@@ -222,11 +246,7 @@ class Main : Form
         await Try("https://example.com/", 5);
         await Net("with blocker");
         if (blocker != null) { await blocker.EnableAsync(false); await Try("https://example.com/", 4); await Net("without"); await blocker.EnableAsync(true); }
-        await Try("https://www.youtube.com/watch?v=aqz-KE-bpKQ", 30);
-        Log.Say("player says: " + await web.CoreWebView2.ExecuteScriptAsync("((document.querySelector('#movie_player')||document.body).innerText||'').slice(0,300)"));
-        await Try("https://www.bilibili.com/", 12);
-        await Try("https://www.bilibili.com/video/BV1xx411c7mD/", 25);
-        await Try("https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/1080/Big_Buck_Bunny_1080_10s_1MB.mp4", 6);
+        foreach (var x in sites) await Try(x.Item2, 9);
         Close();
     }
 }
