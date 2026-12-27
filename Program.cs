@@ -210,10 +210,12 @@ class Main : Form
             try { using (var f = File.Create(Path.Combine(Log.Here, $"shot{++n}.png"))) await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, f); }
             catch (Exception e) { Log.Say("picture: " + e.Message); }
         }
-        var ad = "fetch('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js',{mode:'no-cors'}).then(()=>'loaded').catch(()=>'blocked')";
+        // (Some ad scripts are answered with an empty stand-in, not refused:
+        // several, by their size where it can be read.)
+        var ad = "Promise.all(['https://cdn.taboola.com/libtrc/unknown/loader.js','https://ads.pubmatic.com/AdServer/js/pwt.js','https://widgets.outbrain.com/outbrain.js','https://static.criteo.net/js/ld/ld.js','https://www.google-analytics.com/analytics.js','https://www.youtube.com/pagead/adview?ai=1'].map(u=>fetch(u,{mode:'no-cors'}).then(()=>'loaded').catch(()=>'blocked')))";
         async Task Net(string when)
         {
-            await web.CoreWebView2.ExecuteScriptAsync("window.__r='';" + ad + ".then(r=>window.__r=r)");
+            await web.CoreWebView2.ExecuteScriptAsync("window.__r='';" + ad + ".then(r=>window.__r=r.join(' '))");
             await Task.Delay(4000);
             Log.Say($"ad server {when}: " + await web.CoreWebView2.ExecuteScriptAsync("window.__r"));
         }
@@ -221,7 +223,10 @@ class Main : Form
         await Net("with blocker");
         if (blocker != null) { await blocker.EnableAsync(false); await Try("https://example.com/", 4); await Net("without"); await blocker.EnableAsync(true); }
         await Try("https://www.youtube.com/watch?v=aqz-KE-bpKQ", 30);
+        Log.Say("player says: " + await web.CoreWebView2.ExecuteScriptAsync("((document.querySelector('#movie_player')||document.body).innerText||'').slice(0,300)"));
         await Try("https://www.bilibili.com/", 12);
+        await Try("https://www.bilibili.com/video/BV1xx411c7mD/", 25);
+        await Try("https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/1080/Big_Buck_Bunny_1080_10s_1MB.mp4", 6);
         Close();
     }
 }
