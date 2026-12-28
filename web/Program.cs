@@ -795,9 +795,9 @@ class Window : Form
         catch (Exception e) { Log.Say("picture: " + e.Message); }
     }
 
-    async Task<string> Js(string js)
+    async Task<string> Js(string js, bool clicked = true)
     {
-        var r = await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", new JavaScriptSerializer().Serialize(new Dictionary<string, object> { ["expression"] = js, ["userGesture"] = true, ["returnByValue"] = true }));
+        var r = await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", new JavaScriptSerializer().Serialize(new Dictionary<string, object> { ["expression"] = js, ["userGesture"] = clicked, ["returnByValue"] = true }));
         var m = Regex.Match(r, "\"value\":(\"(?:[^\"\\\\]|\\\\.)*\"|[\\w.]+)");
         return m.Success ? m.Groups[1].Value.Trim('"') : r;
     }
@@ -817,7 +817,7 @@ class Window : Form
         Log.Say("TRY sign-in window closed by its page: " + (popups.Count == 0));
         // (A click counts for some seconds.)
         await Task.Delay(8000);
-        await web.CoreWebView2.ExecuteScriptAsync("window.open('https://example.com/','y','width=500,height=500')"); await Task.Delay(1500);
+        await Js("window.open('https://example.com/','y','width=500,height=500');1", false); await Task.Delay(1500);
         Log.Say("TRY windows nobody clicked for: " + popups.Count);
         await Js("document.cookie='a=1;secure;path=/';document.cookie='__Host-b=2;secure;path=/';1");
         Log.Say($"TRY made to last: {await Stay()}, then {await Stay()}; now {await Js("document.cookie")}");
