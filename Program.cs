@@ -75,7 +75,7 @@ class Main : Form
     {
         this.auto = auto;
         this.again = again;
-        Text = "Keepnear 网上视频测试";
+        Text = "Keepnear 网上视频测试 3";
         Font = new Font("Microsoft YaHei UI", 9.5f);
         ClientSize = new Size(1280, 800);
         StartPosition = FormStartPosition.CenterScreen;
