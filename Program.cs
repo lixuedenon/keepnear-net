@@ -180,6 +180,7 @@ class Main : Form
             }
             if (!blocker.IsEnabled) await blocker.EnableAsync(true);
             Log.Say($"blocker ready: {blocker.Name}, on {blocker.IsEnabled}");
+            await Rules(c, true);
             block.Enabled = true;
         }
         catch (Exception e)
@@ -189,6 +190,39 @@ class Main : Form
             state.Text = "屏蔽组件没装上：" + e.Message;
             await Task.Delay(auto ? 0 : 3000);
         }
+    }
+
+    /// Which rule lists are on. The one for Chinese sites is off unless the
+    /// blocker takes the browser for a Chinese one: switched on here, with
+    /// the strongest mode. Asked on the blocker's own settings page.
+    async Task Rules(CoreWebView2 c, bool strong)
+    {
+        try
+        {
+            var there = new TaskCompletionSource<bool>();
+            void Done(object _, CoreWebView2NavigationCompletedEventArgs e) => there.TrySetResult(e.IsSuccess);
+            c.NavigationCompleted += Done;
+            c.Navigate($"chrome-extension://{blocker.Id}/dashboard.html");
+            await Task.WhenAny(there.Task, Task.Delay(10000));
+            c.NavigationCompleted -= Done;
+            async Task<string> Ask(string js)
+            {
+                await c.ExecuteScriptAsync("window.__k=null;(async()=>{const S=m=>chrome.runtime.sendMessage(m);" + js + "})().then(x=>window.__k=JSON.stringify(x??'ok')).catch(e=>window.__k='error '+e)");
+                for (int i = 0; i < 80; i++)
+                {
+                    await Task.Delay(250);
+                    var x = await c.ExecuteScriptAsync("window.__k");
+                    if (x != "null") return x;
+                }
+                return "no answer";
+            }
+            Log.Say("languages " + await c.ExecuteScriptAsync("navigator.languages.join()"));
+            Log.Say("rules before: " + await Ask("return [await S({what:'getEnabledRulesets'}), await S({what:'getDefaultFilteringMode'})]"));
+            if (!strong) return;
+            Log.Say("set: " + await Ask("const on=await S({what:'getEnabledRulesets'}); if(!on.includes('chn-0')) await S({what:'applyRulesets',enabledRulesets:[...on,'chn-0']}); await S({what:'setDefaultFilteringMode',level:3}); return 'done'"));
+            Log.Say("rules now: " + await Ask("return [await S({what:'getEnabledRulesets'}), await S({what:'getDefaultFilteringMode'})]"));
+        }
+        catch (Exception e) { Log.Say("rules: " + e.Message); }
     }
 
     string Site() { try { return new Uri(web.CoreWebView2.Source).Host; } catch { return "?"; } }
@@ -223,30 +257,64 @@ class Main : Form
         else { FormBorderStyle = FormBorderStyle.Sizable; WindowState = before; }
     }
 
-    /// For the build machine: opens some pages by itself and takes pictures.
+    /// For the build machine: opens the sites by itself, a free video on
+    /// each, with and without the blocker, and notes where the pictures
+    /// come from.
     async Task Auto()
     {
         int n = 0;
-        async Task Try(string u, int secs)
+        var c = web.CoreWebView2;
+        var media = new Dictionary<string, int>();
+        c.WebResourceResponseReceived += (_, e) =>
         {
-            Go(u);
-            await Task.Delay(secs * 1000);
-            try { using (var f = File.Create(Path.Combine(Log.Here, $"shot{++n}.png"))) await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, f); }
+            try
+            {
+                var u = new Uri(e.Request.Uri);
+                string t = ""; try { t = e.Response.Headers.GetHeader("Content-Type"); } catch { }
+                var ads = System.Text.RegularExpressions.Regex.IsMatch(e.Request.Uri, @"cupid|atm\.|/ad[/?._]|[?&]ad|da\.mgtv|\.gdt\.|iusmob|admaster|miaozhen|yk-ssp|adx", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (!ads && !t.StartsWith("video") && !t.Contains("mpegurl") && !System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath, @"\.(ts|mp4|m3u8|f4v|m4s|265ts)$")) return;
+                var key = $"{(ads ? "AD? " : "")}{u.Host}{string.Concat(u.AbsolutePath.Split('/').Take(4).Select(x => x == "" ? "" : "/" + (x.Length > 24 ? x.Substring(0, 24) + "~" : x)))} [{t.Split(';')[0]}] {e.Response.StatusCode}";
+                media[key] = media.TryGetValue(key, out var k) ? k + 1 : 1;
+            }
+            catch { }
+        };
+        async Task Shot(string what)
+        {
+            try { using (var f = File.Create(Path.Combine(Log.Here, $"shot{++n:00}-{what}.png"))) await c.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, f); }
             catch (Exception e) { Log.Say("picture: " + e.Message); }
         }
-        // (Some ad scripts are answered with an empty stand-in, not refused:
-        // several, by their size where it can be read.)
-        var ad = "Promise.all(['https://cdn.taboola.com/libtrc/unknown/loader.js','https://ads.pubmatic.com/AdServer/js/pwt.js','https://widgets.outbrain.com/outbrain.js','https://static.criteo.net/js/ld/ld.js','https://www.google-analytics.com/analytics.js','https://www.youtube.com/pagead/adview?ai=1'].map(u=>fetch(u,{mode:'no-cors'}).then(()=>'loaded').catch(()=>'blocked')))";
-        async Task Net(string when)
+        const string look = @"(() => { const vs=[...document.querySelectorAll('video')].map(v=>`${v.clientWidth}x${v.clientHeight} ${v.paused?'paused':'on'} ${v.currentTime.toFixed(0)}/${(v.duration||0).toFixed(0)}s ${(v.currentSrc||'').slice(0,60)}`);
+          const ad=[...document.querySelectorAll('body *')].filter(e=>e.children.length<4&&e.offsetHeight>0&&e.offsetHeight<80&&/广告/.test(e.innerText||'')&&(e.innerText||'').length<40).map(e=>e.innerText.replace(/\s+/g,' ')).slice(0,4);
+          return vs.join(' | ')+' ## '+ad.join(' / ')+' ## '+document.title.slice(0,40); })()";
+        async Task Video(string name, string home, string pattern, string run)
         {
-            await web.CoreWebView2.ExecuteScriptAsync("window.__r='';" + ad + ".then(r=>window.__r=r.join(' '))");
-            await Task.Delay(4000);
-            Log.Say($"ad server {when}: " + await web.CoreWebView2.ExecuteScriptAsync("window.__r"));
+            Go(home);
+            await Task.Delay(9000);
+            var link = (string)new JavaScriptSerializer().DeserializeObject(await c.ExecuteScriptAsync(
+                $"(()=>{{const r=/{pattern}/;const a=[...document.querySelectorAll('a[href]')].filter(x=>r.test(x.href)&&!/VIP|会员|付费/.test((x.closest('li,div')||x).innerText||''));return (a[0]||[...document.querySelectorAll('a[href]')].find(x=>r.test(x.href))||{{href:''}}).href}})()"));
+            Log.Say($"== {name} {run}: {(link == "" ? "no video link found" : link.Split('?')[0])}");
+            if (string.IsNullOrEmpty(link)) { await Shot(name); return; }
+            media.Clear();
+            Go(link);
+            for (int i = 1; i <= 7; i++)
+            {
+                await Task.Delay(5000);
+                if (i == 1) await c.ExecuteScriptAsync("document.querySelectorAll('video').forEach(v=>{v.muted=true;v.play().catch(()=>{})})");
+                Log.Say($"   {i * 5}s {await c.ExecuteScriptAsync(look)}");
+                if (i == 2 || i == 6) await Shot(name + "-" + run);
+            }
+            foreach (var m in media.OrderByDescending(x => x.Value).Take(28)) Log.Say($"   {m.Value}x {m.Key}");
         }
-        await Try("https://example.com/", 5);
-        await Net("with blocker");
-        if (blocker != null) { await blocker.EnableAsync(false); await Try("https://example.com/", 4); await Net("without"); await blocker.EnableAsync(true); }
-        foreach (var x in sites) await Try(x.Item2, 9);
+        var four = new (string, string, string)[]
+        {
+            ("iqiyi", "https://www.iqiyi.com/", @"iqiyi\.com\/v_\w+\.html"),
+            ("youku", "https://www.youku.com/", @"v\.youku\.com\/(v_show|video)"),
+            ("mgtv", "https://www.mgtv.com/", @"mgtv\.com\/b\/\d+\/\d+\.html"),
+            ("qq", "https://v.qq.com/", @"v\.qq\.com\/x\/(cover|page)\/"),
+        };
+        foreach (var x in four) await Video(x.Item1, x.Item2, x.Item3, "on");
+        if (blocker != null) await blocker.EnableAsync(false);
+        foreach (var x in four) await Video(x.Item1, x.Item2, x.Item3, "off");
         Close();
     }
 }
