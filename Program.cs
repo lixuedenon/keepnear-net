@@ -286,35 +286,70 @@ class Main : Form
         const string look = @"(() => { const vs=[...document.querySelectorAll('video')].map(v=>`${v.clientWidth}x${v.clientHeight} ${v.paused?'paused':'on'} ${v.currentTime.toFixed(0)}/${(v.duration||0).toFixed(0)}s ${(v.currentSrc||'').slice(0,60)}`);
           const ad=[...document.querySelectorAll('body *')].filter(e=>e.children.length<4&&e.offsetHeight>0&&e.offsetHeight<80&&/广告/.test(e.innerText||'')&&(e.innerText||'').length<40).map(e=>e.innerText.replace(/\s+/g,' ')).slice(0,4);
           return vs.join(' | ')+' ## '+ad.join(' / ')+' ## '+document.title.slice(0,40); })()";
-        async Task Video(string name, string home, string pattern, string run)
+        string Str(string json) => new JavaScriptSerializer().DeserializeObject(json) as string ?? "";
+        async Task Level(int level)
         {
-            Go(home);
-            await Task.Delay(9000);
-            var link = (string)new JavaScriptSerializer().DeserializeObject(await c.ExecuteScriptAsync(
-                $"(()=>{{const r=/{pattern}/;const a=[...document.querySelectorAll('a[href]')].filter(x=>r.test(x.href)&&!/VIP|会员|付费/.test((x.closest('li,div')||x).innerText||''));return (a[0]||[...document.querySelectorAll('a[href]')].find(x=>r.test(x.href))||{{href:''}}).href}})()"));
-            Log.Say($"== {name} {run}: {(link == "" ? "no video link found" : link.Split('?')[0])}");
-            if (string.IsNullOrEmpty(link)) { await Shot(name); return; }
+            Go($"chrome-extension://{blocker.Id}/dashboard.html");
+            await Task.Delay(2500);
+            await c.ExecuteScriptAsync($"window.__k=null;chrome.runtime.sendMessage({{what:'setDefaultFilteringMode',level:{level}}}).then(x=>window.__k=x)");
+            await Task.Delay(2500);
+            Log.Say($"blocker level {level}: " + await c.ExecuteScriptAsync("window.__k"));
+        }
+        /// Seconds of an ad before the film, as the page itself counts them.
+        const string ads = @"(() => { const t=[...document.querySelectorAll('body *')].filter(e=>e.children.length<5&&e.offsetHeight>0&&e.offsetHeight<90&&e.offsetWidth<420).map(e=>(e.innerText||'').replace(/\s+/g,' ')).filter(x=>x.length<40&&/(\d+ ?秒?.{0,6}(广告|关闭|VIP可|会员可|会员免)|(广告|剩余).{0,4}\d+)/.test(x)); return t.slice(0,2).join(' / ').slice(0,80); })()";
+        async Task<int> Watch(string link, string name, string run, int rounds)
+        {
             media.Clear();
             Go(link);
-            for (int i = 1; i <= 7; i++)
+            int seen = 0;
+            for (int i = 1; i <= rounds; i++)
             {
-                await Task.Delay(5000);
-                if (i == 1) await c.ExecuteScriptAsync("document.querySelectorAll('video').forEach(v=>{v.muted=true;v.play().catch(()=>{})})");
-                Log.Say($"   {i * 5}s {await c.ExecuteScriptAsync(look)}");
-                if (i == 2 || i == 6) await Shot(name + "-" + run);
+                await Task.Delay(4000);
+                if (i == 2) await c.ExecuteScriptAsync("document.querySelectorAll('video').forEach(v=>{v.muted=true;v.play().catch(()=>{})})");
+                var a = Str(await c.ExecuteScriptAsync(ads));
+                if (a != "") seen++;
+                if (i % 2 == 0 || a != "") Log.Say($"   {i * 4}s ad[{a}] {Str(await c.ExecuteScriptAsync(look))}");
+                if (i == 4) await Shot(name + "-" + run);
             }
-            foreach (var m in media.OrderByDescending(x => x.Value).Take(28)) Log.Say($"   {m.Value}x {m.Key}");
+            return seen;
         }
-        var four = new (string, string, string)[]
+        var found = new Dictionary<string, string>();
+        await blocker.EnableAsync(false);
+        foreach (var (name, homes, pattern) in new (string, string[], string)[]
         {
-            ("iqiyi", "https://www.iqiyi.com/", @"iqiyi\.com\/v_\w+\.html"),
-            ("youku", "https://www.youku.com/", @"v\.youku\.com\/(v_show|video)"),
-            ("mgtv", "https://www.mgtv.com/", @"mgtv\.com\/b\/\d+\/\d+\.html"),
-            ("qq", "https://v.qq.com/", @"v\.qq\.com\/x\/(cover|page)\/"),
-        };
-        foreach (var x in four) await Video(x.Item1, x.Item2, x.Item3, "on");
-        if (blocker != null) await blocker.EnableAsync(false);
-        foreach (var x in four) await Video(x.Item1, x.Item2, x.Item3, "off");
+            ("iqiyi", new[] { "https://www.iqiyi.com/dianshiju/", "https://www.iqiyi.com/", "https://www.iqiyi.com/dongman/" }, @"iqiyi\.com\/v_\w+\.html"),
+            ("mgtv", new[] { "https://www.mgtv.com/tv/", "https://www.mgtv.com/show/", "https://www.mgtv.com/" }, @"mgtv\.com\/b\/\d+\/\d+\.html"),
+            ("youku", new[] { "https://www.youku.com/" }, @"v\.youku\.com\/(v_show|video)"),
+            ("qq", new[] { "https://v.qq.com/" }, @"v\.qq\.com\/x\/(cover|page)\/"),
+        })
+        {
+            foreach (var home in homes)
+            {
+                if (found.ContainsKey(name)) break;
+                Go(home);
+                await Task.Delay(8000);
+                var links = Str(await c.ExecuteScriptAsync($"(()=>{{const r=/{pattern}/;return [...new Set([...document.querySelectorAll('a[href]')].filter(x=>r.test(x.href)&&!/VIP|会员|付费|限免/.test((x.closest('li')||x.parentElement||x).innerText||'')).map(x=>x.href))].slice(0,40).filter((_,i)=>i%7<1).slice(0,5).join('\n')}})()"));
+                Log.Say($"== {name} {home}: {links.Split('\n').Length} to try");
+                foreach (var l in links.Split('\n').Where(x => x != ""))
+                {
+                    int ad = await Watch(l, name, "off", 5);
+                    Log.Say($"   {l.Split('?')[0]}: ad seen {ad} of 5 times");
+                    if (ad > 0) { found[name] = l; foreach (var m in media.OrderByDescending(x => x.Value).Take(16)) Log.Say($"   {m.Value}x {m.Key}"); break; }
+                }
+            }
+        }
+        await blocker.EnableAsync(true);
+        await Task.Delay(3000);
+        foreach (var level in new[] { 2, 3 })
+        {
+            await Level(level);
+            foreach (var f in found)
+            {
+                Log.Say($"== {f.Key} level {level}");
+                Log.Say($"   RESULT {f.Key} level {level}: ad seen {await Watch(f.Value, f.Key, "level" + level, 9)} of 9 times");
+                foreach (var m in media.OrderByDescending(x => x.Value).Take(16)) Log.Say($"   {m.Value}x {m.Key}");
+            }
+        }
         Close();
     }
 }
