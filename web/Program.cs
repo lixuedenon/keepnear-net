@@ -38,7 +38,7 @@ static class Program
             Application.SetCompatibleTextRenderingDefault(false);
             string After(string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
             T.Load(After("--ui"));
-            var w = new Window(args.Contains("--try"));
+            var w = new Window(args.Contains("--try") || args.Contains("--try-again"), args.Contains("--try-again"));
             var t = new Thread(() => { while (true) { show.WaitOne(); try { w.BeginInvoke((Action)w.ToFront); } catch { } } }) { IsBackground = true };
             t.Start();
             Application.Run(w);
@@ -64,7 +64,39 @@ static class T
         ["pick"] = "选一个网站", ["ok"] = "知道了",
     };
 
+    /// Words newer than Keepnear may know (it passes its own when it has
+    /// them): keep signed in, sign out everywhere, the question, done.
+    static readonly Dictionary<string, string[]> own = new Dictionary<string, string[]>
+    {
+        ["zh-CN"] = new[] { "保持登录", "退出所有网站的登录", "所有网站都会退出登录，下次要重新登录。要继续吗？", "已经退出所有网站的登录。", "已关闭「保持登录」：关掉这个窗口时，所有网站都会退出登录。" },
+        ["zh-TW"] = new[] { "保持登入", "登出所有網站", "所有網站都會登出，下次要重新登入。要繼續嗎？", "已經登出所有網站。", "已關閉「保持登入」：關掉這個視窗時，所有網站都會登出。" },
+        ["en"] = new[] { "Keep me signed in", "Sign out of all sites", "You will be signed out of all sites and have to sign in again. Continue?", "Signed out of all sites.", "“Keep me signed in” is off: closing this window signs you out of all sites." },
+        ["ja"] = new[] { "ログイン状態を保つ", "すべてのサイトからログアウト", "すべてのサイトからログアウトし、次回は再ログインが必要です。続けますか？", "すべてのサイトからログアウトしました。", "「ログイン状態を保つ」はオフです。このウィンドウを閉じると、すべてのサイトからログアウトします。" },
+        ["ko"] = new[] { "로그인 상태 유지", "모든 사이트에서 로그아웃", "모든 사이트에서 로그아웃되며 다시 로그인해야 합니다. 계속할까요?", "모든 사이트에서 로그아웃했습니다.", "‘로그인 상태 유지’가 꺼졌습니다. 이 창을 닫으면 모든 사이트에서 로그아웃됩니다." },
+        ["de"] = new[] { "Angemeldet bleiben", "Von allen Seiten abmelden", "Du wirst von allen Seiten abgemeldet und musst dich neu anmelden. Fortfahren?", "Von allen Seiten abgemeldet.", "„Angemeldet bleiben“ ist aus: Beim Schließen dieses Fensters wirst du von allen Seiten abgemeldet." },
+        ["fr"] = new[] { "Rester connecté", "Se déconnecter de tous les sites", "Vous serez déconnecté de tous les sites et devrez vous reconnecter. Continuer ?", "Déconnecté de tous les sites.", "« Rester connecté » est désactivé : fermer cette fenêtre vous déconnecte de tous les sites." },
+        ["es"] = new[] { "Mantener la sesión iniciada", "Cerrar sesión en todos los sitios", "Se cerrará la sesión en todos los sitios y tendrás que iniciarla de nuevo. ¿Continuar?", "Sesión cerrada en todos los sitios.", "«Mantener la sesión iniciada» está desactivado: al cerrar esta ventana se cierra la sesión en todos los sitios." },
+        ["pt"] = new[] { "Manter conectado", "Sair de todos os sites", "Você sairá de todos os sites e terá de entrar de novo. Continuar?", "Você saiu de todos os sites.", "“Manter conectado” está desligado: ao fechar esta janela, você sai de todos os sites." },
+        ["it"] = new[] { "Resta connesso", "Esci da tutti i siti", "Uscirai da tutti i siti e dovrai accedere di nuovo. Continuare?", "Uscito da tutti i siti.", "«Resta connesso» è disattivato: chiudendo questa finestra esci da tutti i siti." },
+        ["ru"] = new[] { "Оставаться в системе", "Выйти со всех сайтов", "Вы выйдете со всех сайтов, и придётся войти снова. Продолжить?", "Вы вышли со всех сайтов.", "«Оставаться в системе» выключено: при закрытии окна вы выйдете со всех сайтов." },
+        ["ar"] = new[] { "البقاء مسجّل الدخول", "تسجيل الخروج من كل المواقع", "سيُسجَّل خروجك من كل المواقع وعليك الدخول من جديد. هل تتابع؟", "سُجّل خروجك من كل المواقع.", "«البقاء مسجّل الدخول» متوقف: إغلاق هذه النافذة يسجّل خروجك من كل المواقع." },
+        ["hi"] = new[] { "साइन इन रखें", "सभी साइटों से साइन आउट करें", "आप सभी साइटों से साइन आउट हो जाएँगे और फिर साइन इन करना होगा। जारी रखें?", "सभी साइटों से साइन आउट हो गया।", "“साइन इन रखें” बंद है: यह विंडो बंद करने पर सभी साइटों से साइन आउट हो जाएगा।" },
+        ["id"] = new[] { "Tetap masuk", "Keluar dari semua situs", "Anda akan keluar dari semua situs dan harus masuk lagi. Lanjutkan?", "Sudah keluar dari semua situs.", "“Tetap masuk” dimatikan: menutup jendela ini akan mengeluarkan Anda dari semua situs." },
+        ["th"] = new[] { "คงการเข้าสู่ระบบไว้", "ออกจากระบบทุกเว็บไซต์", "คุณจะออกจากระบบทุกเว็บไซต์และต้องเข้าสู่ระบบใหม่ ดำเนินการต่อไหม", "ออกจากระบบทุกเว็บไซต์แล้ว", "ปิด “คงการเข้าสู่ระบบไว้” แล้ว: เมื่อปิดหน้าต่างนี้จะออกจากระบบทุกเว็บไซต์" },
+        ["tr"] = new[] { "Oturumum açık kalsın", "Tüm sitelerden çıkış yap", "Tüm sitelerden çıkış yapılacak ve yeniden giriş yapmanız gerekecek. Devam edilsin mi?", "Tüm sitelerden çıkış yapıldı.", "“Oturumum açık kalsın” kapalı: bu pencere kapanınca tüm sitelerden çıkış yapılır." },
+        ["vi"] = new[] { "Giữ đăng nhập", "Đăng xuất khỏi mọi trang", "Bạn sẽ bị đăng xuất khỏi mọi trang và phải đăng nhập lại. Tiếp tục?", "Đã đăng xuất khỏi mọi trang.", "Đã tắt “Giữ đăng nhập”: đóng cửa sổ này sẽ đăng xuất khỏi mọi trang." },
+    };
+
     public static void Load(string file)
+    {
+        Read(file);
+        var lang = words["lang"];
+        if (!own.TryGetValue(lang, out var w) && !own.TryGetValue(lang.Split('-')[0], out w)) w = own["en"];
+        var keys = new[] { "keep", "signout", "signoutask", "signedout", "keepoff" };
+        for (int i = 0; i < keys.Length; i++) words[keys[i]] = w[i];
+    }
+
+    static void Read(string file)
     {
         try
         {
@@ -140,7 +172,10 @@ class Window : Form
     readonly Panel note = new Panel { Dock = DockStyle.Top, Height = 0, BackColor = Color.FromArgb(255, 247, 224), Visible = false };
     readonly Label noteText = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(14, 0, 0, 0) };
     readonly Button noteOk = new Button(), noteMore = new Button();
-    readonly bool trying;
+    readonly ToolStripMenuItem keep = new ToolStripMenuItem(T.R("keep")) { CheckOnClick = true };
+    readonly bool trying, tryAgain;
+    /// Sign-in windows of sites that are open.
+    readonly List<Form> popups = new List<Form>();
 
     CoreWebView2Environment env;
     CoreWebView2BrowserExtension blocker;
@@ -155,9 +190,9 @@ class Window : Form
     static string Dir(string n) => Path.Combine(Log.Here, n);
     static string BlockerDir => Dir("ublock-lite");
 
-    public Window(bool trying)
+    public Window(bool trying, bool tryAgain)
     {
-        this.trying = trying;
+        this.trying = trying; this.tryAgain = tryAgain;
         Text = T.R("title");
         Font = new Font("Microsoft YaHei UI", 9.5f);
         BackColor = Color.White;
@@ -179,10 +214,28 @@ class Window : Form
             b.AutoSize = true; b.Height = 34; b.FlatStyle = FlatStyle.Flat; b.ForeColor = fore; b.Margin = new Padding(3, 1, 3, 1); b.Padding = new Padding(6, 0, 6, 0); b.TabStop = false;
             b.FlatAppearance.BorderColor = Color.FromArgb(214, 222, 236);
         }
+        // "⋯": staying signed in.
+        var menu = new ContextMenuStrip { Font = Font };
+        var signOut = new ToolStripMenuItem(T.R("signout"));
+        menu.Items.Add(keep);
+        menu.Items.Add(signOut);
+        keep.Checked = !File.Exists(Forget);
+        keep.Click += (_, __) =>
+        {
+            try { if (keep.Checked) File.Delete(Forget); else File.WriteAllText(Forget, ""); } catch (Exception e) { Log.Say("keep: " + e.Message); }
+            Note(keep.Checked ? null : T.R("keepoff"));
+        };
+        signOut.Click += async (_, __) =>
+        {
+            if (MessageBox.Show(this, T.R("signoutask"), T.R("signout"), MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+            try { await SignOut(); Home(); Note(T.R("signedout")); } catch (Exception e) { Log.Say("sign out: " + e); Note(T.R("cannotopen", e.Message)); }
+        };
+        Button dots = null;
+        dots = Icon_("\uE712", "more", () => menu.Show(dots, new Point(dots.Width - menu.PreferredSize.Width, dots.Height)));
         var items = new Control[]
         {
             Icon_("\uE80F", "home", Home), Icon_("\uE72B", "back", () => web.GoBack()), Icon_("\uE72A", "forward", () => web.GoForward()), Icon_("\uE72C", "refresh", () => web.Reload()),
-            address, block, again,
+            address, block, again, dots,
         };
         bar.ColumnCount = items.Length;
         foreach (var x in items)
@@ -263,7 +316,11 @@ class Window : Form
     {
         try
         {
-            var o = new CoreWebView2EnvironmentOptions(trying ? "--autoplay-policy=no-user-gesture-required" : null, T.R("lang")) { AreBrowserExtensionsEnabled = true };
+            var o = new CoreWebView2EnvironmentOptions(
+                // Some WebView2 versions (152–155) try to sign in to Windows at
+                // every start and fail, which can lock the account
+                // (WebView2Feedback #5722); this keeps them from it.
+                "--disable-features=AutofillAiWalletPrivatePasses" + (trying ? " --autoplay-policy=no-user-gesture-required" : ""), T.R("lang")) { AreBrowserExtensionsEnabled = true };
             env = await CoreWebView2Environment.CreateAsync(null, Dir("web-data"), o);
             await web.EnsureCoreWebView2Async(env);
             await back.EnsureCoreWebView2Async(env);
@@ -279,13 +336,8 @@ class Window : Form
         }
         catch (Exception e) { Log.Say("start failed: " + e); Note(T.R("cannotopen", e.Message)); return; }
         var c = web.CoreWebView2;
-        var s = c.Settings;
-        s.AreDevToolsEnabled = trying; s.IsPasswordAutosaveEnabled = false; s.IsGeneralAutofillEnabled = false; s.IsStatusBarEnabled = false;
-        c.NewWindowRequested += (_, e) => { e.Handled = true; if (e.Uri.StartsWith("http")) c.Navigate(e.Uri); };
-        // Apps of the sites: not started from here. No camera, place, notices.
-        c.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
-        c.PermissionRequested += (_, e) => { if (e.PermissionKind != CoreWebView2PermissionKind.Autoplay) e.State = CoreWebView2PermissionState.Deny; };
-        c.DownloadStarting += (_, e) => { e.Cancel = true; Note(T.R("nodownload", Path.GetFileName(e.ResultFilePath))); };
+        await Rules_(c);
+        c.NewWindowRequested += async (_, e) => await NewWindow(e, true);
         c.SourceChanged += (_, __) => { if (!address.Focused) address.Text = Out(c.Source) ? c.Source : ""; };
         c.DocumentTitleChanged += (_, __) => Text = Out(c.Source) && c.DocumentTitle != "" ? c.DocumentTitle + " - " + T.R("title") : T.R("title");
         c.ContainsFullScreenElementChanged += (_, __) => Full(c.ContainsFullScreenElement);
@@ -314,12 +366,127 @@ class Window : Form
         Directory.CreateDirectory(Dir("web-home"));
         c.SetVirtualHostNameToFolderMapping("keepnear-home.example", Dir("web-home"), CoreWebView2HostResourceAccessKind.DenyCors);
         Use(Read());
+        // Not to stay signed in, and the last closing could not see to it.
+        if (!keep.Checked) { try { await SignOut(); } catch (Exception e) { Log.Say("sign out: " + e.Message); } }
         Home();
+        var often = new Timer { Interval = 5 * 60 * 1000 };
+        often.Tick += async (_, __) => { try { await Stay(); } catch { } };
+        often.Start();
         await Prepare();
         ready.TrySetResult(true);
+        if (tryAgain) { await TryAgain(); return; }
         if (trying) { await Try(); return; }
         // Once a day, quietly: newer rules.
         if (Due("web-checked", 24)) { try { await Newer(true); } catch (Exception e) { Log.Say("daily: " + e.Message); } }
+    }
+
+    // ---------------------------------------------------------- signing in
+
+    /// On Google's sign-in pages: no passkeys. Windows would ask for this
+    /// PC's PIN, and that way in often fails in a window like this one; so
+    /// Google asks for address and password. Nothing typed is looked at.
+    const string NoPasskeys = "if(/^accounts\\.(google\\.[a-z.]+|youtube\\.com)$/.test(location.hostname)){try{Object.defineProperty(window,'PublicKeyCredential',{value:undefined,configurable:true});"
+        + "if(navigator.credentials){const no=()=>Promise.reject(new DOMException('','NotAllowedError'));navigator.credentials.get=no;navigator.credentials.create=no}}catch(e){}}";
+
+    /// What holds for every page shown here, also in sign-in windows.
+    async Task Rules_(CoreWebView2 c)
+    {
+        var s = c.Settings;
+        s.AreDevToolsEnabled = trying; s.IsPasswordAutosaveEnabled = false; s.IsGeneralAutofillEnabled = false; s.IsStatusBarEnabled = false;
+        // Apps of the sites: not started from here. No camera, place, notices.
+        c.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
+        c.PermissionRequested += (_, e) => { if (e.PermissionKind != CoreWebView2PermissionKind.Autoplay) e.State = CoreWebView2PermissionState.Deny; };
+        c.DownloadStarting += (_, e) => { e.Cancel = true; Note(T.R("nodownload", Path.GetFileName(e.ResultFilePath))); };
+        await c.AddScriptToExecuteOnDocumentCreatedAsync(NoPasskeys);
+    }
+
+    /// A page wants another window. A small one of its own (signing in with
+    /// another account): really opened, as it reports back to its page.
+    /// Anything else goes on here. One nobody clicked for: not at all.
+    async Task NewWindow(CoreWebView2NewWindowRequestedEventArgs e, bool main)
+    {
+        e.Handled = true;
+        if (!e.IsUserInitiated) { Log.Say("a window nobody asked for: not opened"); return; }
+        var f = e.WindowFeatures;
+        if (!main || !f.HasSize || popups.Count >= 3)
+        {
+            if (e.Uri.StartsWith("http")) web.CoreWebView2.Navigate(e.Uri);
+            return;
+        }
+        var wait = e.GetDeferral();
+        try
+        {
+            var k = DeviceDpi / 96.0;
+            var view = new WebView2 { Dock = DockStyle.Fill };
+            var w = new Form
+            {
+                Text = T.R("title"), Icon = Icon, ShowInTaskbar = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size((int)(k * Math.Max(420, Math.Min(1000, (int)f.Width))), (int)(k * Math.Max(480, Math.Min(760, (int)f.Height)))),
+            };
+            w.Controls.Add(view);
+            popups.Add(w);
+            w.FormClosed += (_, __) => { popups.Remove(w); view.Dispose(); w.Dispose(); };
+            w.Show(this);
+            await view.EnsureCoreWebView2Async(env);
+            var p = view.CoreWebView2;
+            await Rules_(p);
+            // Whose page it is stands in the title: a password may be asked for.
+            void Name() { try { w.Text = new Uri(p.Source).Host + " — " + p.DocumentTitle; } catch { } }
+            p.SourceChanged += (_, __) => Name();
+            p.DocumentTitleChanged += (_, __) => Name();
+            p.WindowCloseRequested += (_, __) => BeginInvoke((Action)w.Close);
+            p.NewWindowRequested += async (_, x) => await NewWindow(x, false);
+            e.NewWindow = p;
+        }
+        catch (Exception x) { Log.Say("sign-in window: " + x); }
+        finally { wait.Complete(); }
+    }
+
+    static string Forget => Dir("web-forget");
+
+    /// Sites whose sign-in ends with the browser: kept for 30 days instead.
+    async Task<int> Stay()
+    {
+        if (!keep.Checked || web.CoreWebView2 == null) return 0;
+        var m = web.CoreWebView2.CookieManager;
+        var n = 0;
+        foreach (var x in await m.GetCookiesAsync(null))
+        {
+            if (!x.IsSession) continue;
+            try { x.Expires = DateTime.Now.AddDays(30); m.AddOrUpdateCookie(x); n++; } catch { }
+        }
+        return n;
+    }
+
+    async Task SignOut()
+    {
+        await web.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.Cookies | CoreWebView2BrowsingDataKinds.AllDomStorage);
+        Log.Say("signed out of all sites");
+    }
+
+    bool leaving;
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (leaving || e.Cancel || web.CoreWebView2 == null || e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.TaskManagerClosing) return;
+        // First the sign-ins (a moment at most), then really closed.
+        leaving = true;
+        e.Cancel = true;
+        Hide();
+        Leave();
+    }
+
+    async void Leave()
+    {
+        try
+        {
+            web.CoreWebView2.Stop();
+            var t = keep.Checked ? (Task)Stay() : SignOut();
+            if (await Task.WhenAny(t, Task.Delay(2000)) == t) await t;
+            await Task.Delay(100);
+        }
+        catch (Exception e) { Log.Say("leaving: " + e.Message); }
+        Close();
     }
 
     static bool Due(string mark, int hours)
@@ -625,6 +792,46 @@ class Window : Form
         catch (Exception e) { Log.Say("picture: " + e.Message); }
     }
 
+    async Task<string> Js(string js)
+    {
+        var r = await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", new JavaScriptSerializer().Serialize(new Dictionary<string, object> { ["expression"] = js, ["userGesture"] = true, ["returnByValue"] = true }));
+        var m = Regex.Match(r, "\"value\":(\"(?:[^\"\\\\]|\\\\.)*\"|[\\w.]+)");
+        return m.Success ? m.Groups[1].Value.Trim('"') : r;
+    }
+
+    /// Signing in: no passkeys at Google's only; sign-in windows; staying.
+    async Task TrySignIn()
+    {
+        Log.Say("TRY passkeys here: " + await Js("typeof PublicKeyCredential"));
+        Go("https://accounts.google.com/ServiceLogin?service=youtube");
+        await Task.Delay(6000);
+        Log.Say("TRY passkeys at Google: " + await Js("location.hostname+' '+typeof PublicKeyCredential+' '+!!document.querySelector('input[type=email]')")); Shot("google");
+        Home(); await Task.Delay(2000);
+        await Js("window.w=window.open('https://example.com/','x','width=500,height=500');1");
+        await Task.Delay(4000);
+        Log.Say($"TRY sign-in window: {popups.Count} open, known to its page: {await Js("!!window.w&&!window.w.closed")}, title {popups.FirstOrDefault()?.Text}"); Shot("popup");
+        await Js("window.w.close();1"); await Task.Delay(1500);
+        Log.Say("TRY sign-in window closed by its page: " + (popups.Count == 0));
+        await web.CoreWebView2.ExecuteScriptAsync("window.open('https://example.com/','y','width=500,height=500')"); await Task.Delay(1500);
+        Log.Say("TRY windows nobody clicked for: " + popups.Count);
+        await Js("document.cookie='a=1;secure;path=/';document.cookie='__Host-b=2;secure;path=/';1");
+        Log.Say($"TRY made to last: {await Stay()}, then {await Stay()}; now {await Js("document.cookie")}");
+        // Left as a site would: made anew just before closing.
+        await Js("document.cookie='c=3;secure;path=/';1");
+    }
+
+    /// --try-again: after --try, a second start.
+    async Task TryAgain()
+    {
+        await Task.Delay(1500);
+        Log.Say("TRY still signed in: " + await Js("document.cookie"));
+        await SignOut();
+        Log.Say("TRY signed out: [" + await Js("document.cookie") + "]");
+        await Check();
+        Log.Say("TRY blocking after signing out: " + works);
+        Close();
+    }
+
     /// --try: opens a few sites by itself, presses the button, takes pictures.
     async Task Try()
     {
@@ -643,6 +850,7 @@ class Window : Form
         while (web.CanGoBack && Out(web.CoreWebView2.Source)) { web.GoBack(); await Task.Delay(2500); }
         Log.Say("TRY back at the start page: " + !Out(web.CoreWebView2.Source)); Shot("back");
         foreach (var l in File.ReadAllLines(Dir("web-ads.txt")).Take(14)) Log.Say("   " + l);
+        await TrySignIn();
         Close();
     }
 }

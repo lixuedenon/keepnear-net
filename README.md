@@ -36,7 +36,9 @@ What it does (1.0):
   checked against its published SHA-256), plus a few fixed answers of our own
   (`web/rules.json`, data only, looked for once a day). It asks
   `example.com` for an empty page to check that blocking works. Which sites
-  or videos you open is written down nowhere; the button "ads again" makes a
+  or videos you open is written down nowhere; the sites' own sign-ins (cookies)
+  stay in its folder on your PC, passwords are never kept, and "⋯" signs you
+  out of all sites; the button "ads again" makes a
   small text file on your PC with the site's name and where its ads come
   from, which is sent to nobody unless you send it;
 - keeps a list of every time it went online (`net-log.jsonl`), shown in

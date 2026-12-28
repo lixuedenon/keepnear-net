@@ -69,6 +69,8 @@ jobs:
           Copy-Item -Recurse out try
           $p = Start-Process try/keepnear-web.exe -ArgumentList --try -PassThru
           if (-not $p.WaitForExit(300000)) { $p.Kill(); echo "::warning::still open" }
+          $p = Start-Process try/keepnear-web.exe -ArgumentList --try-again -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); echo "::warning::still open" }
           $log = Get-Content try/web-log.txt -Encoding utf8
           $log
           New-Item -ItemType Directory shots | Out-Null
@@ -79,6 +81,10 @@ jobs:
             $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg); $i.Dispose()
             $t = [Convert]::ToBase64String($m.ToArray()); for ($k = 0; $k -lt $t.Length; $k += 3000) { echo "PIC $($f.BaseName) $($t.Substring($k, [Math]::Min(3000, $t.Length - $k)))" }
           }
+          foreach ($want in 'passkeys at Google: accounts.google.com undefined', 'sign-in window: 1 open, known to its page: true', 'closed by its page: True', 'nobody clicked for: 0', 'still signed in: .*a=1.*c=3', 'signed out: \[\]', 'after signing out: True') {
+            if (-not ($log -match $want)) { echo "::error::not so: $want"; $bad = 1 }
+          }
+          if ($bad) { exit 1 }
           if (-not ($log -match '-> works')) { echo "::error::the blocker does not work"; exit 1 }
           if (-not ($log -match 'TRY back at the start page: True')) { echo "::error::did not get to the end"; exit 1 }
       - uses: actions/upload-artifact@v4
