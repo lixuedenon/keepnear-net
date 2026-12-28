@@ -173,6 +173,8 @@ class Window : Form
     readonly Label noteText = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(14, 0, 0, 0) };
     readonly Button noteOk = new Button(), noteMore = new Button();
     readonly ToolStripMenuItem keep = new ToolStripMenuItem(T.R("keep")) { CheckOnClick = true };
+    ContextMenuStrip menu;
+    Button dots;
     readonly bool trying, tryAgain;
     /// Sign-in windows of sites that are open.
     readonly List<Form> popups = new List<Form>();
@@ -230,7 +232,7 @@ class Window : Form
             if (MessageBox.Show(this, T.R("signoutask"), T.R("signout"), MessageBoxButtons.OKCancel) != DialogResult.OK) return;
             try { await SignOut(); Home(); Note(T.R("signedout")); } catch (Exception e) { Log.Say("sign out: " + e); Note(T.R("cannotopen", e.Message)); }
         };
-        Button dots = null;
+        this.menu = menu;
         dots = Icon_("\uE712", "more", () => menu.Show(dots, new Point(dots.Width - menu.PreferredSize.Width, dots.Height)));
         var items = new Control[]
         {
@@ -420,9 +422,10 @@ class Window : Form
             var view = new WebView2 { Dock = DockStyle.Fill };
             var w = new Form
             {
-                Text = T.R("title"), Icon = Icon, ShowInTaskbar = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent,
+                Text = T.R("title"), Icon = Icon, ShowInTaskbar = false, MinimizeBox = false, StartPosition = FormStartPosition.Manual,
                 ClientSize = new Size((int)(k * Math.Max(420, Math.Min(1000, (int)f.Width))), (int)(k * Math.Max(480, Math.Min(760, (int)f.Height)))),
             };
+            w.Location = new Point(Math.Max(0, Left + (Width - w.Width) / 2), Math.Max(0, Top + (Height - w.Height) / 2));
             w.Controls.Add(view);
             popups.Add(w);
             w.FormClosed += (_, __) => { popups.Remove(w); view.Dispose(); w.Dispose(); };
@@ -812,6 +815,8 @@ class Window : Form
         Log.Say($"TRY sign-in window: {popups.Count} open, known to its page: {await Js("!!window.w&&!window.w.closed")}, title {popups.FirstOrDefault()?.Text}"); Shot("popup");
         await Js("window.w.close();1"); await Task.Delay(1500);
         Log.Say("TRY sign-in window closed by its page: " + (popups.Count == 0));
+        // (A click counts for some seconds.)
+        await Task.Delay(8000);
         await web.CoreWebView2.ExecuteScriptAsync("window.open('https://example.com/','y','width=500,height=500')"); await Task.Delay(1500);
         Log.Say("TRY windows nobody clicked for: " + popups.Count);
         await Js("document.cookie='a=1;secure;path=/';document.cookie='__Host-b=2;secure;path=/';1");
@@ -823,7 +828,7 @@ class Window : Form
     /// --try-again: after --try, a second start.
     async Task TryAgain()
     {
-        await Task.Delay(1500);
+        dots.PerformClick(); await Task.Delay(1000); Shot("again-menu"); menu.Close();
         Log.Say("TRY still signed in: " + await Js("document.cookie"));
         await SignOut();
         Log.Say("TRY signed out: [" + await Js("document.cookie") + "]");
