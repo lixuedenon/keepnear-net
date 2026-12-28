@@ -185,6 +185,17 @@ class Main : Form
             Log.Say($"blocker ready: {blocker.Name}, on {blocker.IsEnabled}");
             await Rules(c);
             await Works(c);
+            if (!works)
+            {
+                // Installed but idle: taken out and put in once more.
+                Log.Say("blocker put in again");
+                await blocker.RemoveAsync();
+                blocker = await c.Profile.AddBrowserExtensionAsync(dir);
+                state.Text = "屏蔽没有生效，正在重装一次…";
+                await Task.Delay(10000);
+                await Rules(c);
+                await Works(c);
+            }
             block.Enabled = true;
         }
         catch (Exception e)
@@ -269,7 +280,7 @@ class Main : Form
             if (ad) adSeconds++;
             var err = ((string)r["err"]).Replace("\n", " ");
             var now = $"{Site()} {(ad ? "AD" : on ? "playing" : "-")} {r["h"]}p{(wall ? " ADBLOCK-WARNING" : "")}{(err != "" ? " error: " + err : "")}";
-            state.Text = (block.Checked ? "屏蔽：开" : "屏蔽：关") + "　" + (wall ? "网站提示不允许屏蔽广告" : err != "" ? "网站报错：" + err : ad ? "正在放广告" : on ? $"正在播放，{r["h"]}p" : "") + $"　共看到广告 {adSeconds} 秒";
+            state.Text = (!block.Checked ? "屏蔽：关" : works ? "屏蔽：已生效" : "屏蔽：没有生效！请把「记录」发给我") + "　" + (wall ? "网站提示不允许屏蔽广告" : err != "" ? "网站报错：" + err : ad ? "正在放广告" : on ? $"正在播放，{r["h"]}p" : "") + $"　共看到广告 {adSeconds} 秒";
             if (now != last) { last = now; Log.Say(now + $" at {r["t"]}s"); }
         }
         catch { }
@@ -350,14 +361,15 @@ class Main : Form
             Close();
             return;
         }
-        foreach (var home in new[] { "https://www.iqiyi.com/dianshiju/", "https://www.iqiyi.com/dongman/", "https://www.iqiyi.com/dianying/", "https://www.iqiyi.com/" })
+        foreach (var home in new[] { "亮剑", "武林外传", "家有儿女", "熊出没" }.Select(q => "https://so.iqiyi.com/so/q_" + Uri.EscapeDataString(q)).Concat(new[] { "https://www.iqiyi.com/dianshiju/" }))
         {
             if (found.Count > 0) break;
             Go(home);
             await Task.Delay(9000);
             var links = Str(await c.ExecuteScriptAsync("(()=>{const r=/iqiyi\\.com\\/v_\\w+\\.html/;return [...new Set([...document.querySelectorAll('a[href]')].filter(x=>r.test(x.href)).map(x=>x.href.split('?')[0]))].slice(0,60).filter((_,i)=>i%5<1).slice(0,9).join('|')})()"));
             Log.Say($"== iqiyi {home}: {links}");
-            foreach (var l in links.Split('|').Where(x => x != ""))
+            if (links == "") await Shot("iqiyi-none");
+            foreach (var l in links.Split('|').Where(x => x != "").Take(4))
             {
                 int ad = await Watch(l, "iqiyi", "off", 3);
                 Log.Say($"   {l}: ad seen {ad} of 3 times");
