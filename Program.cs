@@ -289,7 +289,7 @@ class Main : Form
         string Str(string json) => new JavaScriptSerializer().DeserializeObject(json) as string ?? "";
         async Task Level(int level)
         {
-            Go($"chrome-extension://{blocker.Id}/dashboard.html");
+            c.Navigate($"chrome-extension://{blocker.Id}/dashboard.html");
             await Task.Delay(2500);
             await c.ExecuteScriptAsync($"window.__k=null;chrome.runtime.sendMessage({{what:'setDefaultFilteringMode',level:{level}}}).then(x=>window.__k=x)");
             await Task.Delay(2500);
@@ -328,9 +328,9 @@ class Main : Form
                 if (found.ContainsKey(name)) break;
                 Go(home);
                 await Task.Delay(8000);
-                var links = Str(await c.ExecuteScriptAsync($"(()=>{{const r=/{pattern}/;return [...new Set([...document.querySelectorAll('a[href]')].filter(x=>r.test(x.href)&&!/VIP|会员|付费|限免/.test((x.closest('li')||x.parentElement||x).innerText||'')).map(x=>x.href))].slice(0,40).filter((_,i)=>i%7<1).slice(0,5).join('\n')}})()"));
-                Log.Say($"== {name} {home}: {links.Split('\n').Length} to try");
-                foreach (var l in links.Split('\n').Where(x => x != ""))
+                var links = Str(await c.ExecuteScriptAsync($"(()=>{{const r=/{pattern}/;return [...new Set([...document.querySelectorAll('a[href]')].filter(x=>r.test(x.href)&&!/VIP|会员|付费|限免/.test((x.closest('li')||x.parentElement||x).innerText||'')).map(x=>x.href))].slice(0,40).filter((_,i)=>i%7<1).slice(0,5).join('|')}})()"));
+                Log.Say($"== {name} {home}: {links.Split('|').Length} to try");
+                foreach (var l in links.Split('|').Where(x => x != ""))
                 {
                     int ad = await Watch(l, name, "off", 5);
                     Log.Say($"   {l.Split('?')[0]}: ad seen {ad} of 5 times");
