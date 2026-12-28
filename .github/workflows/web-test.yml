@@ -17,6 +17,8 @@ jobs:
           Copy-Item -Recurse out/Keepnear-Web-Test try
           $p = Start-Process try/Keepnear-Web-Test.exe -ArgumentList --auto -PassThru
           if (-not $p.WaitForExit(900000)) { $p.Kill(); echo "::warning::still open" }
+          $p = Start-Process try/Keepnear-Web-Test.exe -ArgumentList --again -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); echo "::warning::still open" }
           Get-Content try/keepnear-web-test.txt -Encoding utf8
           Get-ChildItem out -Recurse | Select-Object FullName, Length
           Add-Type -AssemblyName System.Drawing

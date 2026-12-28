@@ -23,7 +23,7 @@ static class Program
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new Main(args.Contains("--auto")));
+        Application.Run(new Main(args.Contains("--auto") || args.Contains("--again"), args.Contains("--again")));
     }
 }
 
@@ -67,9 +67,12 @@ class Main : Form
     int adSeconds;
     FormWindowState before;
 
-    public Main(bool auto)
+    readonly bool again;
+
+    public Main(bool auto, bool again)
     {
         this.auto = auto;
+        this.again = again;
         Text = "Keepnear 网上视频测试";
         Font = new Font("Microsoft YaHei UI", 9.5f);
         ClientSize = new Size(1280, 800);
@@ -180,7 +183,8 @@ class Main : Form
             }
             if (!blocker.IsEnabled) await blocker.EnableAsync(true);
             Log.Say($"blocker ready: {blocker.Name}, on {blocker.IsEnabled}");
-            await Rules(c, true);
+            await Rules(c);
+            await Works(c);
             block.Enabled = true;
         }
         catch (Exception e)
@@ -193,9 +197,9 @@ class Main : Form
     }
 
     /// Which rule lists are on. The one for Chinese sites is off unless the
-    /// blocker takes the browser for a Chinese one: switched on here, with
-    /// the strongest mode. Asked on the blocker's own settings page.
-    async Task Rules(CoreWebView2 c, bool strong)
+    /// blocker takes the browser for a Chinese one: made sure of here, on
+    /// the blocker's own settings page.
+    async Task Rules(CoreWebView2 c)
     {
         try
         {
@@ -218,11 +222,33 @@ class Main : Form
             }
             Log.Say("languages " + await c.ExecuteScriptAsync("navigator.languages.join()"));
             Log.Say("rules before: " + await Ask("return [await S({what:'getEnabledRulesets'}), await S({what:'getDefaultFilteringMode'})]"));
-            if (!strong) return;
-            Log.Say("set: " + await Ask("const on=await S({what:'getEnabledRulesets'}); if(!on.includes('chn-0')) await S({what:'applyRulesets',enabledRulesets:[...on,'chn-0']}); await S({what:'setDefaultFilteringMode',level:3}); return 'done'"));
+            Log.Say("set: " + await Ask("const on=await S({what:'getEnabledRulesets'}); if(!on.includes('chn-0')) await S({what:'applyRulesets',enabledRulesets:[...on,'chn-0']}); if((await S({what:'getDefaultFilteringMode'}))<2) await S({what:'setDefaultFilteringMode',level:2}); return 'done'"));
             Log.Say("rules now: " + await Ask("return [await S({what:'getEnabledRulesets'}), await S({what:'getDefaultFilteringMode'})]"));
         }
         catch (Exception e) { Log.Say("rules: " + e.Message); }
+    }
+
+    /// Does it really block? Known ad addresses are asked for from an empty
+    /// page; said below the page and in the notes.
+    bool works;
+    async Task Works(CoreWebView2 c)
+    {
+        try
+        {
+            state.Text = "正在检查屏蔽有没有生效…";
+            var there = new TaskCompletionSource<bool>();
+            void Done(object _, CoreWebView2NavigationCompletedEventArgs e) => there.TrySetResult(e.IsSuccess);
+            c.NavigationCompleted += Done;
+            c.Navigate("https://example.com/");
+            await Task.WhenAny(there.Task, Task.Delay(10000));
+            c.NavigationCompleted -= Done;
+            await c.ExecuteScriptAsync("window.__r=null;Promise.all(['https://ads.pubmatic.com/AdServer/js/pwt.js','https://static.criteo.net/js/ld/ld.js','https://ad.youku.com/vp?x=1','https://cupid.iqiyi.com/show2?x=1'].map(u=>Promise.race([fetch(u,{mode:'no-cors'}).then(()=>'loaded').catch(()=>'blocked'),new Promise(k=>setTimeout(()=>k('slow'),5000))]))).then(x=>window.__r=x.join(' '))");
+            string x = "null";
+            for (int i = 0; i < 30 && x == "null"; i++) { await Task.Delay(250); x = await c.ExecuteScriptAsync("window.__r"); }
+            works = x.Split(new[] { "blocked" }, StringSplitOptions.None).Length - 1 >= 3;
+            Log.Say($"blocker check: {x} -> {(works ? "works" : "DOES NOT WORK")}");
+        }
+        catch (Exception e) { Log.Say("check: " + e.Message); }
     }
 
     string Site() { try { return new Uri(web.CoreWebView2.Source).Host; } catch { return "?"; } }
@@ -315,40 +341,35 @@ class Main : Form
         }
         var found = new Dictionary<string, string>();
         await blocker.EnableAsync(false);
-        foreach (var (name, homes, pattern) in new (string, string[], string)[]
+        var must = new[] { ("youku", "https://v.youku.com/video?vid="), ("mgtv", "https://www.mgtv.com/b/893964/24905936.html"), ("qq", "https://v.qq.com/x/cover/mzc00200t43uluk/f4103lfec4k.html") };
+        if (again)
         {
-            ("iqiyi", new[] { "https://www.iqiyi.com/dianshiju/", "https://www.iqiyi.com/", "https://www.iqiyi.com/dongman/" }, @"iqiyi\.com\/v_\w+\.html"),
-            ("mgtv", new[] { "https://www.mgtv.com/tv/", "https://www.mgtv.com/show/", "https://www.mgtv.com/" }, @"mgtv\.com\/b\/\d+\/\d+\.html"),
-            ("youku", new[] { "https://www.youku.com/" }, @"v\.youku\.com\/(v_show|video)"),
-            ("qq", new[] { "https://v.qq.com/" }, @"v\.qq\.com\/x\/(cover|page)\/"),
-        })
+            // Opened a second time, nothing touched: does it still work?
+            await blocker.EnableAsync(true);
+            foreach (var x in must.Skip(1)) Log.Say($"   RESULT second start {x.Item1}: ad seen {await Watch(x.Item2, x.Item1, "again", 5)} of 5 times");
+            Close();
+            return;
+        }
+        foreach (var home in new[] { "https://www.iqiyi.com/dianshiju/", "https://www.iqiyi.com/dongman/", "https://www.iqiyi.com/dianying/", "https://www.iqiyi.com/" })
         {
-            foreach (var home in homes)
+            if (found.Count > 0) break;
+            Go(home);
+            await Task.Delay(9000);
+            var links = Str(await c.ExecuteScriptAsync("(()=>{const r=/iqiyi\\.com\\/v_\\w+\\.html/;return [...new Set([...document.querySelectorAll('a[href]')].filter(x=>r.test(x.href)).map(x=>x.href.split('?')[0]))].slice(0,60).filter((_,i)=>i%5<1).slice(0,9).join('|')})()"));
+            Log.Say($"== iqiyi {home}: {links}");
+            foreach (var l in links.Split('|').Where(x => x != ""))
             {
-                if (found.ContainsKey(name)) break;
-                Go(home);
-                await Task.Delay(8000);
-                var links = Str(await c.ExecuteScriptAsync($"(()=>{{const r=/{pattern}/;return [...new Set([...document.querySelectorAll('a[href]')].filter(x=>r.test(x.href)&&!/VIP|会员|付费|限免/.test((x.closest('li')||x.parentElement||x).innerText||'')).map(x=>x.href))].slice(0,40).filter((_,i)=>i%7<1).slice(0,5).join('|')}})()"));
-                Log.Say($"== {name} {home}: {links.Split('|').Length} to try");
-                foreach (var l in links.Split('|').Where(x => x != ""))
-                {
-                    int ad = await Watch(l, name, "off", 5);
-                    Log.Say($"   {l.Split('?')[0]}: ad seen {ad} of 5 times");
-                    if (ad > 0) { found[name] = l; foreach (var m in media.OrderByDescending(x => x.Value).Take(16)) Log.Say($"   {m.Value}x {m.Key}"); break; }
-                }
+                int ad = await Watch(l, "iqiyi", "off", 3);
+                Log.Say($"   {l}: ad seen {ad} of 3 times");
+                if (ad > 0) { found["iqiyi"] = l; await Shot("iqiyi-ad"); foreach (var m in media.OrderByDescending(x => x.Value).Take(24)) Log.Say($"   {m.Value}x {m.Key}"); break; }
             }
         }
         await blocker.EnableAsync(true);
         await Task.Delay(3000);
-        foreach (var level in new[] { 2, 3 })
+        foreach (var f in found)
         {
-            await Level(level);
-            foreach (var f in found)
-            {
-                Log.Say($"== {f.Key} level {level}");
-                Log.Say($"   RESULT {f.Key} level {level}: ad seen {await Watch(f.Value, f.Key, "level" + level, 9)} of 9 times");
-                foreach (var m in media.OrderByDescending(x => x.Value).Take(16)) Log.Say($"   {m.Value}x {m.Key}");
-            }
+            Log.Say($"   RESULT {f.Key} on: ad seen {await Watch(f.Value, f.Key, "on", 9)} of 9 times");
+            foreach (var m in media.OrderByDescending(x => x.Value).Take(24)) Log.Say($"   {m.Value}x {m.Key}");
         }
         Close();
     }
