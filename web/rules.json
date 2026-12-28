@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "note": "Fixed answers to requests of video sites' players about ads, for keepnear-web.exe. Data only: no scripts.",
+  "answers": [
+    { "match": "*://*.cupid.iqiyi.com/mixer*", "type": "application/json", "body": "{}", "origin": "https://www.iqiyi.com" }
+  ]
+}

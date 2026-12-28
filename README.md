@@ -28,6 +28,17 @@ What it does (1.0):
   public servers introduce the two devices (they learn each one's address and a
   random id); what Keepnear sends goes only over the direct connection,
   never through them — when no direct one is possible, it says so;
+- opens a window for watching video sites with their ads left out (1.7.0):
+  `keepnear-web.exe` (source in `web/`), only when you open it. It uses
+  Microsoft's WebView2 that is part of Windows and
+  [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) (GPL-3.0,
+  not part of this ZIP: fetched from its official release the first time and
+  checked against its published SHA-256), plus a few fixed answers of our own
+  (`web/rules.json`, data only, looked for once a day). It asks
+  `example.com` for an empty page to check that blocking works. Which sites
+  or videos you open is written down nowhere; the button "ads again" makes a
+  small text file on your PC with the site's name and where its ads come
+  from, which is sent to nobody unless you send it;
 - keeps a list of every time it went online (`net-log.jsonl`), shown in
   Keepnear's settings.
 

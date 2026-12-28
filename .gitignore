@@ -7,3 +7,5 @@ build/
 .gradle/
 jniLibs/
 peer.*.log
+web/bin/
+web/obj/

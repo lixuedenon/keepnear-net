@@ -57,6 +57,33 @@ jobs:
           cargo build --release --locked
           if ($LASTEXITCODE -ne 0) { Write-Output "::error::did not compile"; exit 1 }
           Copy-Item target/release/keepnear-p2p.exe ../out/
+      - name: Build keepnear-web.exe
+        shell: bash
+        run: |
+          dotnet publish web/keepnear-web.csproj -c Release -o webout
+          cp webout/keepnear-web.exe webout/keepnear-web.exe.config webout/WebView2Loader.dll webout/Microsoft.Web.WebView2.Core.dll webout/Microsoft.Web.WebView2.WinForms.dll out/
+          cp "$(ls -d ~/.nuget/packages/microsoft.web.webview2/*/ | tail -1)LICENSE.txt" out/WebView2-licence.txt
+      - name: Its window opens video sites, the blocker works
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse out try
+          $p = Start-Process try/keepnear-web.exe -ArgumentList --try -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); echo "::warning::still open" }
+          $log = Get-Content try/web-log.txt -Encoding utf8
+          $log
+          New-Item -ItemType Directory shots | Out-Null
+          Copy-Item try/*.png, try/web-*.txt shots
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem try/shot*.png) {
+            $i = [Drawing.Image]::FromFile($f.FullName); $b = New-Object Drawing.Bitmap $i, 640, ([int](640 * $i.Height / $i.Width))
+            $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg); $i.Dispose()
+            $t = [Convert]::ToBase64String($m.ToArray()); for ($k = 0; $k -lt $t.Length; $k += 3000) { echo "PIC $($f.BaseName) $($t.Substring($k, [Math]::Min(3000, $t.Length - $k)))" }
+          }
+          if (-not ($log -match '-> works')) { echo "::error::the blocker does not work"; exit 1 }
+          if (-not ($log -match 'TRY back at the start page: True')) { echo "::error::did not get to the end"; exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: web-shots, path: shots }
       - name: Licences of what it is built from
         shell: bash
         run: python p2p/licences.py > out/keepnear-p2p-licences.txt
