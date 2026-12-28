@@ -374,23 +374,17 @@ class Main : Form
             return;
         }
         await blocker.EnableAsync(true);
-        var links = new List<string>();
-        foreach (var home in new[] { "https://www.iqiyi.com/dianshiju/", "https://so.iqiyi.com/so/q_" + Uri.EscapeDataString("电视剧 免费"), "https://so.iqiyi.com/so/q_" + Uri.EscapeDataString("综艺 2026"), "https://so.iqiyi.com/so/q_" + Uri.EscapeDataString("古装剧 第1集") })
-        {
-            Go(home);
-            await Task.Delay(9000);
-            links.AddRange(Str(await c.ExecuteScriptAsync("(()=>{const r=/iqiyi\\.com\\/v_\\w+\\.html/;return [...new Set([...document.querySelectorAll('a[href]')].filter(x=>r.test(x.href)).map(x=>x.href.split('?')[0]))].slice(0,6).join('|')})()")).Split('|').Where(x => x != ""));
-        }
-        links.Add("https://www.iqiyi.com/v_1xt0ks9yync.html");
-        links = links.Distinct().ToList();
-        // Never opened before, in turn with and without our answer.
-        int k = 0;
-        foreach (var l in links.Take(12))
-        {
-            own = ++k % 2 == 0;
-            int ad = await Watch(l, "iqiyi", own ? "own" : "lists", 4);
-            Log.Say($"   RESULT iqiyi {(own ? "OWN " : "lists")} {l}: ad seen {ad} of 4 times, page {Str(await c.ExecuteScriptAsync("[...document.querySelectorAll('video')].map(v=>v.currentTime.toFixed(0)+'/'+(v.duration||0).toFixed(0)).join(' ')"))}");
-        }
+        // As a new visitor each time, in turn with and without our answer.
+        foreach (var l in new[] { "https://www.iqiyi.com/v_1f4nyu05vso.html", "https://www.iqiyi.com/v_1xt0ks9yync.html" })
+            for (int k = 0; k < 6; k++)
+            {
+                own = k % 2 == 1;
+                Go("https://example.com/");
+                await Task.Delay(1500);
+                await c.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.Cookies | CoreWebView2BrowsingDataKinds.AllDomStorage | CoreWebView2BrowsingDataKinds.DiskCache);
+                int ad = await Watch(l, "iqiyi", own ? "own" : "lists", 4);
+                Log.Say($"   RESULT iqiyi {(own ? "OWN  " : "lists")} {l}: ad seen {ad} of 4 times, films {Str(await c.ExecuteScriptAsync("[...document.querySelectorAll('video')].map(v=>v.currentTime.toFixed(0)+'/'+(v.duration||0).toFixed(0)).join(' ')"))}");
+            }
         own = true;
         Close();
     }
