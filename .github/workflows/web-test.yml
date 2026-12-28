@@ -10,16 +10,16 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - run: dotnet publish webtest.csproj -c Release -o out/Keepnear-Web-Test
+      - run: dotnet publish web/keepnear-web.csproj -c Release -o out/Keepnear-Web-Test
       - name: Try it
         shell: pwsh
         run: |
           Copy-Item -Recurse out/Keepnear-Web-Test try
-          $p = Start-Process try/Keepnear-Web-Test.exe -ArgumentList --auto -PassThru
+          $p = Start-Process try/keepnear-web.exe -ArgumentList --try -PassThru
           if (-not $p.WaitForExit(900000)) { $p.Kill(); echo "::warning::still open" }
-          $p = Start-Process try/Keepnear-Web-Test.exe -ArgumentList --again -PassThru
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); echo "::warning::still open" }
-          Get-Content try/keepnear-web-test.txt -Encoding utf8
+          $p = Start-Process try/keepnear-web.exe -ArgumentList --try -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); echo "::warning::still open" }
+          Get-Content try/web-log.txt -Encoding utf8
           Get-ChildItem out -Recurse | Select-Object FullName, Length
           Add-Type -AssemblyName System.Drawing
           foreach ($f in Get-ChildItem try/shot*.png) {
