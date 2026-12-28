@@ -65,6 +65,10 @@ class Main : Form
     CoreWebView2BrowserExtension blocker;
     string last = "";
     int adSeconds;
+    /// Own rules: 0 none, 1 no ad films, 2 an empty answer about ads, 3 no
+    /// addresses of ad films.
+    int own = 1, stopped;
+    CoreWebView2Environment env_;
     FormWindowState before;
 
     readonly bool again;
@@ -116,7 +120,7 @@ class Main : Form
         try
         {
             var o = new CoreWebView2EnvironmentOptions(auto ? "--autoplay-policy=no-user-gesture-required" : null, "zh-CN") { AreBrowserExtensionsEnabled = true };
-            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Log.Here, "data"), o);
+            var env = env_ = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Log.Here, "data"), o);
             await web.EnsureCoreWebView2Async(env);
             Log.Say($"---- start, WebView2 {env.BrowserVersionString}, {Environment.OSVersion.Version}");
         }
@@ -132,6 +136,23 @@ class Main : Form
         c.NavigationCompleted += (_, e) => Log.Say($"page {Site()} {(e.IsSuccess ? "ok" : e.WebErrorStatus.ToString())}");
         c.ContainsFullScreenElementChanged += (_, __) => Full(c.ContainsFullScreenElement);
         c.ProcessFailed += (_, e) => Log.Say("process failed: " + e.ProcessFailedKind);
+        // iQIYI: the lists leave its film ads alone. They come from another
+        // place (videos/other) than the film (videos/vts).
+        c.AddWebResourceRequestedFilter("*.iqiyi.com/videos/other/*", CoreWebView2WebResourceContext.All);
+        c.AddWebResourceRequestedFilter("*.71edge.com/videos/other/*", CoreWebView2WebResourceContext.All);
+        c.AddWebResourceRequestedFilter("*cupid.iqiyi.com/mixer*", CoreWebView2WebResourceContext.All);
+        c.WebResourceRequested += (_, e) =>
+        {
+            if (!block.Checked || own == 0) return;
+            var u = e.Request.Uri;
+            var head = "Access-Control-Allow-Origin: https://www.iqiyi.com\r\nAccess-Control-Allow-Credentials: true\r\n";
+            if (u.Contains("/mixer"))
+            {
+                if (own == 2) e.Response = env_.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes("{}")), 200, "OK", head + "Content-Type: application/json");
+                return;
+            }
+            if (own == 1 || own == 3 && u.Contains("pcw-data")) { e.Response = env_.CreateWebResourceResponse(null, 404, "Not Found", head); stopped++; }
+        };
         block.CheckedChanged += async (_, __) =>
         {
             if (blocker == null) return;
@@ -361,28 +382,31 @@ class Main : Form
             Close();
             return;
         }
-        foreach (var home in new[] { "亮剑", "武林外传", "家有儿女", "熊出没" }.Select(q => "https://so.iqiyi.com/so/q_" + Uri.EscapeDataString(q)).Concat(new[] { "https://www.iqiyi.com/dianshiju/" }))
+        c.WebResourceResponseReceived += async (_, e) =>
         {
-            if (found.Count > 0) break;
+            if (own != 0 || !e.Request.Uri.Contains("/mixer")) return;
+            try { using (var r = new StreamReader(await e.Response.GetContentAsync())) { var t = await r.ReadToEndAsync(); Log.Say($"   mixer {t.Length}: {System.Text.RegularExpressions.Regex.Replace(t, "https?:[^\"]*", "URL").Substring(0, Math.Min(1500, t.Length)).Replace("\n", " ")}"); } } catch { }
+        };
+        await blocker.EnableAsync(true);
+        var links = new List<string>();
+        foreach (var home in new[] { "https://www.iqiyi.com/dianshiju/", "https://so.iqiyi.com/so/q_" + Uri.EscapeDataString("电视剧 免费") })
+        {
             Go(home);
             await Task.Delay(9000);
-            var links = Str(await c.ExecuteScriptAsync("(()=>{const r=/iqiyi\\.com\\/v_\\w+\\.html/;return [...new Set([...document.querySelectorAll('a[href]')].filter(x=>r.test(x.href)).map(x=>x.href.split('?')[0]))].slice(0,60).filter((_,i)=>i%5<1).slice(0,9).join('|')})()"));
-            Log.Say($"== iqiyi {home}: {links}");
-            if (links == "") await Shot("iqiyi-none");
-            foreach (var l in links.Split('|').Where(x => x != "").Take(4))
+            links.AddRange(Str(await c.ExecuteScriptAsync("(()=>{const r=/iqiyi\\.com\\/v_\\w+\\.html/;return [...new Set([...document.querySelectorAll('a[href]')].filter(x=>r.test(x.href)).map(x=>x.href.split('?')[0]))].slice(0,4).join('|')})()")).Split('|').Where(x => x != ""));
+        }
+        links.Add("https://www.iqiyi.com/v_1xt0ks9yync.html");
+        links = links.Distinct().ToList();
+        own = 0;
+        string one = null;
+        foreach (var l in links) { int ad = await Watch(l, "iqiyi", "lists", 3); Log.Say($"   {l}: ad seen {ad} of 3 times"); if (ad > 0) { one = l; break; } }
+        if (one != null)
+            foreach (var way in new[] { 1, 2, 3 })
             {
-                int ad = await Watch(l, "iqiyi", "off", 3);
-                Log.Say($"   {l}: ad seen {ad} of 3 times");
-                if (ad > 0) { found["iqiyi"] = l; await Shot("iqiyi-ad"); foreach (var m in media.OrderByDescending(x => x.Value).Take(24)) Log.Say($"   {m.Value}x {m.Key}"); break; }
+                own = way; stopped = 0;
+                Log.Say($"   RESULT iqiyi own {way}: ad seen {await Watch(one, "iqiyi", "own" + way, 9)} of 9 times, stopped {stopped}");
+                foreach (var m in media.OrderByDescending(x => x.Value).Take(14)) Log.Say($"   {m.Value}x {m.Key}");
             }
-        }
-        await blocker.EnableAsync(true);
-        await Task.Delay(3000);
-        foreach (var f in found)
-        {
-            Log.Say($"   RESULT {f.Key} on: ad seen {await Watch(f.Value, f.Key, "on", 9)} of 9 times");
-            foreach (var m in media.OrderByDescending(x => x.Value).Take(24)) Log.Say($"   {m.Value}x {m.Key}");
-        }
         Close();
     }
 }
