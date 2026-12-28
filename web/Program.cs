@@ -31,6 +31,9 @@ static class Program
         using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, "KeepnearWebShow"))
         {
             if (!first) { show.Set(); return; }
+            // A fault is noted down, the window stays.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (_, e) => Log.Say("fault: " + e.Exception);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             string After(string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
@@ -241,7 +244,6 @@ class Window : Form
         from.Clear();
         var tiles = string.Concat(sites.Select(s => $"<a href='{s.Item2}'>{WebUtility.HtmlEncode(s.Item1)}</a>"));
         // A page of its own, so that "back" finds it again.
-        Directory.CreateDirectory(Dir("web-home"));
         File.WriteAllText(Dir("web-home\\index.html"), "<!doctype html><meta charset=utf-8><title>.</title><style>body{font:16px 'Microsoft YaHei UI',system-ui;background:#f4f7fd;color:#1c2433;margin:0;padding:48px 8%}h1{font-size:22px;font-weight:600;margin:0 0 20px}"
             + "div{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px}a{background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:30px 12px;text-align:center;text-decoration:none;color:#1c2433;font-size:17px}a:hover,a:focus{border-color:#2f6bff;color:#2f6bff;outline:0}</style>"
             + $"<h1>{WebUtility.HtmlEncode(T.R("pick"))}</h1><div>{tiles}</div>", new UTF8Encoding(false));
@@ -309,6 +311,7 @@ class Window : Form
         };
         c.WebResourceResponseReceived += (_, e) => Seen(e);
         try { strong = File.Exists(Dir("web-strong")); } catch { }
+        Directory.CreateDirectory(Dir("web-home"));
         c.SetVirtualHostNameToFolderMapping("keepnear-home.example", Dir("web-home"), CoreWebView2HostResourceAccessKind.DenyCors);
         Use(Read());
         Home();
