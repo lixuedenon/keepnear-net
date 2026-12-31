@@ -13,7 +13,7 @@ import 'package:keepnear_net/ytdlp.dart';
 
 /// Keepnear's network helper. Keepnear starts it and talks to it one JSON
 /// object per line on stdin / stdout (see README.md). Ends when stdin ends.
-const String version = '1.7.1';
+const String version = '1.8.0';
 
 Future<void> main(List<String> argv) async {
   final home = File(Platform.resolvedExecutable).parent;
@@ -58,6 +58,8 @@ Future<void> main(List<String> argv) async {
       } on CancelledByUser {
         rethrow;
       } catch (e) {
+        // The network is gone: nothing newer can help.
+        if (e is BrokenOff && e.network) rethrow;
         final had = (await yt.version(), await deno.version());
         try {
           await yt.ensure(force: true, progress: (p) => progress(p, 'yt-dlp'));
@@ -123,9 +125,14 @@ Future<void> main(List<String> argv) async {
             height: (rq['height'] as num?)?.toInt() ?? 0,
             dir: '${rq['dir']}',
             ffmpeg: '${rq['ffmpeg']}',
-            progress: progress,
+            // (Keepnear before beta.251 knows "pct" only.)
+            progress: (s) => send({'id': id, 'ev': 'progress', 'pct': s.step == 3 ? 100 : s.pct, 'text': s.step == 3 ? 'ffmpeg' : '', ...s.toJson()}),
           ));
           send({'id': id, 'ok': true, 'path': path});
+        case 'forget':
+          // 1.8.0: a broken-off download is not wanted any more.
+          fetcher.forget(url: '${rq['url']}', what: '${rq['what'] ?? 'audio'}', fmt: '${rq['fmt'] ?? 'orig'}', height: (rq['height'] as num?)?.toInt() ?? 0);
+          send({'id': id, 'ok': true});
         case 'dial_start':
           // Keepnear 1.4+: connections out to PCs in other homes (directly).
           send({'id': id, 'ok': true, ...await dialer.start()});
@@ -166,9 +173,9 @@ Future<void> main(List<String> argv) async {
     } on CancelledByUser {
       send({'id': id, 'ok': false, 'cancelled': true});
     } on _Latest catch (e) {
-      send({'id': id, 'ok': false, 'error': '${e.cause}', 'latest': true});
+      send({'id': id, 'ok': false, 'error': '${e.cause}', 'latest': true, ..._kept(e.cause)});
     } catch (e) {
-      send({'id': id, 'ok': false, 'error': '$e'});
+      send({'id': id, 'ok': false, 'error': '$e', ..._kept(e)});
     }
   }
 
@@ -194,6 +201,9 @@ String _address(Map<String, Object?> rq) {
   final a = '${rq['address']}';
   return a.startsWith('p2p:') ? a.substring(4) : a;
 }
+
+/// Broken off: how far it was, and whether it was the network.
+Map<String, Object?> _kept(Object e) => e is BrokenOff ? {if (e.pct >= 0) 'pct': e.pct, 'net': e.network} : const {};
 
 /// Failed with the newest yt-dlp / Deno already there.
 class _Latest implements Exception {

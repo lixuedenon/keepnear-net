@@ -51,8 +51,11 @@ It never uploads anything from your computer.
 Keepnear starts `keepnear-net.exe` and writes one JSON object per line to it;
 it answers one JSON object per line: `{"id":1,"op":"hello"}` →
 `{"id":1,"ok":true,"version":"1.0.0","ytdlp":"2026.12.10"}`. Operations:
-`hello`, `ensure`, `update`, `probe`, `fetch`, `cancel`, `log`, `dial_start`, `p2p_…`, `good`, `ban`, `brake`. While a
-`fetch` runs it sends `{"id":…,"ev":"progress","pct":42.5,"bytes":…}`.
+`hello`, `ensure`, `update`, `probe`, `fetch`, `forget`, `cancel`, `log`, `dial_start`, `p2p_…`, `good`, `ban`, `brake`. While a
+`fetch` runs it sends `{"id":…,"ev":"progress","pct":42.5,"step":2,"done":…,"total":…,"speed":…,"eta":…}`
+(1.8.0; step 1 reading, 2 downloading, 3 putting together; bytes, bytes a
+second, seconds). A `fetch` that breaks off keeps what it has for 7 days: the
+same `fetch` goes on from there; `forget` drops it.
 
 Out to another place (`dial_start`, 1.4.0): Keepnear never goes online itself, so
 it connects to this program on 127.0.0.1 and writes `KNOUT <key> p2p:<address>`

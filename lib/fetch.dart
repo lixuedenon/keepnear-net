@@ -3,7 +3,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import 'net_log.dart';
+import 'steps.dart';
 import 'ytdlp.dart';
 
 /// What a web address holds (one video; lists are not read).
@@ -67,7 +70,7 @@ class Fetcher {
     unawaited(out.cancel());
     unawaited(err.cancel());
     log.add('read', siteOf(url), url);
-    if (code != 0) throw StateError(_lastError('$errText'));
+    if (code != 0) throw StateError(shortError('$errText'));
     final j = jsonDecode('$outText') as Map<String, Object?>;
     final heights = <int>{
       for (final f in (j['formats'] as List? ?? const []))
@@ -85,7 +88,9 @@ class Fetcher {
 
   /// Downloads [url] into [dir]: [what] 'audio' ([fmt] 'orig' / 'mp3' /
   /// 'm4a') or 'video' (MP4, at most [height], 0: the best). [ffmpeg]:
-  /// Keepnear's. The file made.
+  /// Keepnear's. The file made. Broken off: what is there already stays for
+  /// [keep], and the same asked again goes on from it (1.8.0) —
+  /// [BrokenOff].
   Future<String> fetch(
     int id, {
     required String url,
@@ -94,19 +99,79 @@ class Fetcher {
     required int height,
     required String dir,
     required String ffmpeg,
-    required void Function(double pct, String text) progress,
+    required void Function(Step s) progress,
   }) async {
     // Made in a work folder of its own, moved to [dir] only when whole: the
     // library never sees half a download.
-    final work = Directory('${yt.home.path}${Platform.pathSeparator}work${Platform.pathSeparator}$id');
-    if (work.existsSync()) work.deleteSync(recursive: true);
+    _oldGo();
+    final key = _key(url, what, fmt, height);
+    if (!_keys.add(key)) throw StateError('this is being downloaded already');
+    try {
+      final work = _workOf(key);
+      try {
+        return await _fetch(id, url, what, fmt, height, dir, ffmpeg, progress, work, skipGone: false);
+      } on BrokenOff catch (e) {
+        // A piece is gone from the site for good (not the network): without
+        // it, as yt-dlp would have done.
+        if (!_pieceGone.hasMatch(e.all)) rethrow;
+        return await _fetch(id, url, what, fmt, height, dir, ffmpeg, progress, work, skipGone: true);
+      }
+    } finally {
+      _keys.remove(key);
+    }
+  }
+
+  static const Duration keep = Duration(days: 7);
+  final Set<String> _keys = {};
+  static final _pieceGone = RegExp(r'fragment[\s\S]*HTTP Error 4(04|10)|HTTP Error 4(04|10)[\s\S]*fragment', caseSensitive: false);
+
+  static String _key(String url, String what, String fmt, int height) =>
+      sha256.convert(utf8.encode('$url|$what|$fmt|$height')).toString().substring(0, 24);
+
+  Directory _workOf(String key) => Directory('${yt.home.path}${Platform.pathSeparator}work${Platform.pathSeparator}part-$key');
+
+  /// What is there of a broken-off download goes (no longer wanted).
+  void forget({required String url, required String what, required String fmt, required int height}) {
+    final key = _key(url, what, fmt, height);
+    if (!_keys.contains(key)) _drop(_workOf(key));
+  }
+
+  static void _drop(Directory d) {
+    try {
+      if (d.existsSync()) d.deleteSync(recursive: true);
+    } catch (_) {}
+  }
+
+  /// Parts nobody went on with for [keep] (and those of older versions).
+  void _oldGo() {
+    final all = Directory('${yt.home.path}${Platform.pathSeparator}work');
+    if (!all.existsSync()) return;
+    for (final d in all.listSync().whereType<Directory>()) {
+      final name = d.path.split(Platform.pathSeparator).last;
+      if (name.startsWith('read-') || _keys.any((k) => name == 'part-$k')) continue;
+      try {
+        final times = [d.statSync().modified, for (final f in d.listSync()) f.statSync().modified];
+        final last = times.reduce((a, b) => a.isAfter(b) ? a : b);
+        if (!name.startsWith('part-') || DateTime.now().difference(last) > keep) _drop(d);
+      } catch (_) {}
+    }
+  }
+
+  Future<String> _fetch(int id, String url, String what, String fmt, int height, String dir, String ffmpeg, void Function(Step s) progress, Directory work,
+      {required bool skipGone}) async {
     work.createSync(recursive: true);
     final args = <String>[
       ..._common,
       '--encoding', 'utf-8',
       '--newline',
       '--no-mtime',
-      '--progress-template', 'download:KN %(progress._percent_str)s|%(progress._total_bytes_str)s',
+      ...StepReader.args,
+      // A short gap in the network is got over here.
+      '--socket-timeout', '20',
+      '--retry-sleep', 'http:3',
+      '--retry-sleep', 'fragment:3',
+      // Never a video with holes because the network was gone.
+      if (!skipGone) '--abort-on-unavailable-fragments',
       '--print', 'after_move:KNFILE %(filepath)s',
       '--ffmpeg-location', ffmpeg,
       '-P', work.path,
@@ -127,6 +192,17 @@ class Fetcher {
     _running[id] = run;
     String? made;
     final errs = <String>[];
+    final reader = StepReader();
+    var pct = -1.0;
+    progress(const Step(1));
+    // The download is told on stdout, putting together on stderr.
+    void heard(String l) {
+      final st = reader.read(l);
+      if (st == null) return;
+      if (st.pct >= 0) pct = st.pct;
+      progress(st);
+    }
+
     Timer? last;
     const dec = Utf8Decoder(allowMalformed: true);
     final out = p.stdout.transform(dec).transform(const LineSplitter()).listen((l) {
@@ -137,15 +213,12 @@ class Fetcher {
         last ??= Timer(const Duration(seconds: 30), () {
           if (_running[id] == run) unawaited(_kill(p));
         });
-      } else if (l.startsWith('KN ')) {
-        final parts = l.substring(3).split('|');
-        final pct = double.tryParse(parts.first.replaceAll('%', '').trim());
-        if (pct != null) progress(pct, parts.length > 1 ? parts[1].trim() : '');
-      } else if (l.contains('[ExtractAudio]') || l.contains('[Merger]')) {
-        progress(100, 'ffmpeg');
+      } else {
+        heard(l);
       }
     });
     final err = p.stderr.transform(dec).transform(const LineSplitter()).listen((l) {
+      if (l.startsWith('KNPP ')) return heard(l);
       errs.add(l);
       if (errs.length > 40) errs.removeAt(0);
     });
@@ -167,7 +240,10 @@ class Fetcher {
         final left = work.listSync().whereType<File>().where((f) => !f.path.endsWith('.part') && !f.path.endsWith('.ytdl')).toList();
         file = left.length == 1 ? left.first : null;
       }
-      if (file == null || (code != 0 && made == null)) throw StateError(_lastError(errs.join('\n')));
+      if (file == null || (code != 0 && made == null)) {
+        final all = errs.join('\n');
+        throw BrokenOff(shortError(all), pct, all);
+      }
       final name = file.path.split(Platform.pathSeparator).last;
       final to = _free(dir, name);
       try {
@@ -178,11 +254,15 @@ class Fetcher {
       }
       final size = File(to).lengthSync();
       log.add('download', siteOf(url), '${what == 'audio' ? 'audio' : 'video'} · ${(size / 1048576).toStringAsFixed(1)} MB');
+      _drop(work);
       return to;
-    } finally {
-      try {
-        work.deleteSync(recursive: true);
-      } catch (_) {}
+    } on CancelledByUser {
+      // Windows lets go of the files a moment after the programs ended.
+      for (var n = 0; n < 5 && work.existsSync(); n++) {
+        if (n > 0) await Future<void>.delayed(const Duration(milliseconds: 400));
+        _drop(work);
+      }
+      rethrow;
     }
   }
 
@@ -223,9 +303,14 @@ class Fetcher {
   }
 
   /// yt-dlp's last "ERROR:" line, short.
-  static String _lastError(String text) {
+  static String shortError(String text) {
+    // ("ERROR:" may stand alone, what it was on the next line.)
+    text = text.replaceAll(RegExp(r'ERROR:\s+'), 'ERROR: ');
     final lines = text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
     final e = lines.lastWhere((l) => l.startsWith('ERROR'), orElse: () => lines.isEmpty ? 'yt-dlp failed' : lines.last);
+    // The reason, not only "fragment 4 not found".
+    final why = lines.lastWhere((l) => l.contains('Got error:'), orElse: () => '');
+    if (why.isNotEmpty) return why.length > 400 ? why.substring(0, 400) : why;
     return e.length > 400 ? e.substring(0, 400) : e;
   }
 }
@@ -234,6 +319,28 @@ class CancelledByUser implements Exception {
   const CancelledByUser();
   @override
   String toString() => 'cancelled';
+}
+
+/// A download that did not get to its end.
+class BrokenOff implements Exception {
+  const BrokenOff(this.cause, this.pct, [String? all]) : all = all ?? cause;
+
+  final String cause;
+
+  /// Everything yt-dlp said.
+  final String all;
+
+  /// How far it was, -1: not known.
+  final double pct;
+
+  /// The network, not the site or the address.
+  bool get network => RegExp(
+        r'timed? ?out|getaddrinfo|resolve|connection|network|unreachable|reset by|errno (11001|-?2|-?3|101|104|110|111|113)\b|winerror (100\d\d)|remote end closed|incompleteread|bytes read',
+        caseSensitive: false,
+      ).hasMatch(all);
+
+  @override
+  String toString() => cause;
 }
 
 class _Run {
